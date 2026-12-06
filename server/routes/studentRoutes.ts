@@ -1,7 +1,12 @@
 import { Router, Response } from 'express';
 import { getDB, saveDB } from '../db';
-import { authenticateToken, requireStudent, AuthenticatedRequest } from '../auth';
-import { AssignmentSubmission, TestResult } from '../../src/types';
+import {
+  authenticateToken,
+  requireStudent,
+  requireAcademyFeature,
+  AuthenticatedRequest,
+} from '../auth';
+import { AssignmentSubmission, TestResult, LeaveRequest } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
 export const studentRouter = Router();
@@ -22,18 +27,34 @@ function normalizeStr(val: unknown): string {
   return typeof val === 'string' ? val.trim().toLowerCase().replace(/\s+/g, ' ') : '';
 }
 
+function canonicalClass(val: unknown): string {
+  const s = normalizeStr(val);
+  if (!s) return '';
+  const match = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+  if (match) return `class ${parseInt(match[1], 10)}`;
+  return s;
+}
+
 function isAllClasses(val: unknown): boolean {
   const n = normalizeStr(val);
-  return n === 'all' || n === 'all classes' || n === 'all_classes';
+  return (
+    n === '' ||
+    n === 'all' ||
+    n === 'all classes' ||
+    n === 'all_classes' ||
+    n === 'all students' ||
+    n === 'all batches' ||
+    n === 'all students & batches'
+  );
 }
 
 function isClassMatch(itemClass: unknown, studentClass: unknown): boolean {
   if (!itemClass || isAllClasses(itemClass)) return true;
-  return normalizeStr(itemClass) === normalizeStr(studentClass);
+  return canonicalClass(itemClass) === canonicalClass(studentClass);
 }
 
 function isMaterialVisibleToStudent(m: any, student: any): boolean {
-  if (m.visibility === 'specific' && Array.isArray(m.target_student_ids)) {
+  if ((m.visibility === 'specific' || m.visibility === 'selected') && Array.isArray(m.target_student_ids)) {
     return m.target_student_ids.includes(student.id);
   }
   if (m.visibility === 'batch' && m.target_batch) {
@@ -46,6 +67,24 @@ function isMaterialVisibleToStudent(m: any, student: any): boolean {
     isClassMatch(m.class_name, student.class_name) ||
     (!!m.target_batch && normalizeStr(m.target_batch) === normalizeStr(student.batch || student.batch_name))
   );
+}
+
+function isAnnouncementVisibleToStudent(a: any, student: any): boolean {
+  if (!a.target_type || a.target_type === 'all') return true;
+  if (a.target_type === 'class') {
+    const targetCls = a.target_class || a.target_value;
+    if (!targetCls || isAllClasses(targetCls)) return true;
+    return isClassMatch(targetCls, student.class_name);
+  }
+  if (a.target_type === 'batch') {
+    const targetBatch = a.target_batch || a.target_value;
+    if (!targetBatch || isAllClasses(targetBatch)) return true;
+    return normalizeStr(targetBatch) === normalizeStr(student.batch || student.batch_name);
+  }
+  if (a.target_type === 'students' && Array.isArray(a.target_student_ids)) {
+    return a.target_student_ids.includes(student.id);
+  }
+  return true;
 }
 
 // Helper to get student record
@@ -129,13 +168,7 @@ studentRouter.get('/dashboard', (req: AuthenticatedRequest, res: Response) => {
   // Announcements
   const announcements = db.announcements
     .filter(
-      (a) =>
-        academyTeachers.has(a.teacher_id) &&
-        (a.target_type === 'all' ||
-          !a.target_type ||
-          (a.target_type === 'class' && isClassMatch(a.target_class, student.class_name)) ||
-          (a.target_type === 'batch' &&
-            normalizeStr(a.target_batch) === normalizeStr(student.batch || student.batch_name)))
+      (a) => academyTeachers.has(a.teacher_id) && isAnnouncementVisibleToStudent(a, student)
     )
     .slice(-4)
     .reverse();
@@ -357,12 +390,14 @@ studentRouter.post('/assignments/:id/submit', (req: AuthenticatedRequest, res: R
     db.assignment_submissions.push(newSub);
   }
 
-  // Notify Teacher
-  const teacher = db.teachers.find((t) => t.id === student.teacher_id);
-  if (teacher) {
+  // Notify all teachers in the student's academy (creator + co-faculty)
+  const teachersToNotify = db.teachers.filter(
+    (t) => academyTeachers.has(t.id) || t.id === assignment.teacher_id
+  );
+  teachersToNotify.forEach((tch) => {
     db.notifications.push({
       id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-      user_id: teacher.user_id,
+      user_id: tch.user_id,
       title: 'New Student Submission',
       message: `${student.name} submitted assignment: "${assignment.title}".`,
       type: 'assignment',
@@ -370,7 +405,7 @@ studentRouter.post('/assignments/:id/submit', (req: AuthenticatedRequest, res: R
       is_read: false,
       created_at: new Date().toISOString(),
     });
-  }
+  });
 
   saveDB();
 
@@ -630,12 +665,14 @@ studentRouter.post('/tests/:id/submit', (req: AuthenticatedRequest, res: Respons
       ? Math.round(((allTestResults.length - newResult.rank) / (allTestResults.length - 1)) * 100)
       : 100;
 
-  // Notify Teacher
-  const teacher = db.teachers.find((t) => t.id === student.teacher_id);
-  if (teacher) {
+  // Notify all teachers in the student's academy (creator + co-faculty)
+  const teachersToNotify = db.teachers.filter(
+    (t) => academyTeachers.has(t.id) || t.id === test.teacher_id
+  );
+  teachersToNotify.forEach((tch) => {
     db.notifications.push({
       id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-      user_id: teacher.user_id,
+      user_id: tch.user_id,
       title: 'Student Attempted Test',
       message: `${student.name} completed "${test.title}" (${safeMarks}/${totalMaxMarks} - ${grade}).`,
       type: 'test',
@@ -643,7 +680,7 @@ studentRouter.post('/tests/:id/submit', (req: AuthenticatedRequest, res: Respons
       is_read: false,
       created_at: new Date().toISOString(),
     });
-  }
+  });
 
   saveDB();
 
@@ -746,13 +783,7 @@ studentRouter.get('/announcements', (req: AuthenticatedRequest, res: Response) =
 
   const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
   const announcements = db.announcements.filter(
-    (a) =>
-      academyTeachers.has(a.teacher_id) &&
-      (a.target_type === 'all' ||
-        !a.target_type ||
-        (a.target_type === 'class' && isClassMatch(a.target_class, student.class_name)) ||
-        (a.target_type === 'batch' &&
-          normalizeStr(a.target_batch) === normalizeStr(student.batch || student.batch_name)))
+    (a) => academyTeachers.has(a.teacher_id) && isAnnouncementVisibleToStudent(a, student)
   );
 
   res.json(announcements.reverse());
@@ -940,4 +971,443 @@ studentRouter.get('/school-profile', (req: AuthenticatedRequest, res: Response) 
     },
   });
 });
+
+// ==========================================
+// 10. Admin-Allocated Optional Student Modules (Strictly Feature-Gated)
+// ==========================================
+
+function resolveStudentAcademyId(student: NonNullable<ReturnType<typeof getStudentRecord>>): string {
+  const db = getDB();
+  const ownerTeacher = db.teachers.find(
+    (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+  );
+  return ownerTeacher?.academy_id || student.teacher_id;
+}
+
+// 10A. ID Card & Exam Admit Card Data (`id_admit_cards`)
+studentRouter.get(
+  '/admit-card',
+  requireAcademyFeature('id_admit_cards'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const branding = getStudentSchoolBranding(student);
+    const academyId = resolveStudentAcademyId(student);
+    const ownerTeacher = db.teachers.find((t) => (t.academy_id || t.id) === academyId && t.school_profile);
+    const sp = ownerTeacher?.school_profile;
+
+    const admitConfigs = (db.admit_card_configs || [])
+      .filter(
+        (c) =>
+          c.academy_id === academyId &&
+          (isAllClasses(c.class_name) || isClassMatch(c.class_name, student.class_name))
+      )
+      .reverse();
+
+    res.json({
+      student: {
+        ...student,
+        academy_name: branding.academyName,
+        academy_code: branding.academyCode,
+        academy_logo: branding.academyLogo,
+      },
+      school: {
+        academy_name: branding.academyName,
+        academy_code: branding.academyCode,
+        academy_logo: branding.academyLogo,
+        principal_name: sp?.principal_name || '',
+        contact_phone: sp?.contact_phone || '',
+        address: [sp?.address, sp?.city_state].filter(Boolean).join(', '),
+      },
+      admit_configs: admitConfigs,
+    });
+  }
+);
+
+// 10B. Student Leave & PTM Management (`leave_ptm`)
+studentRouter.get(
+  '/leaves',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const leaves = (db.leave_requests || [])
+      .filter((l) => l.student_id === student.id)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    res.json(leaves);
+  }
+);
+
+studentRouter.post(
+  '/leaves',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { from_date, to_date, leave_type, reason } = req.body || {};
+    if (!from_date || !to_date || !reason || !String(reason).trim()) {
+      res.status(400).json({ error: 'From date, to date, and leave reason are required.' });
+      return;
+    }
+
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    if (!Array.isArray(db.leave_requests)) {
+      db.leave_requests = [];
+    }
+
+    const academyId = resolveStudentAcademyId(student);
+    const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+    const allowedType =
+      leave_type === 'sick' || leave_type === 'family' || leave_type === 'academic'
+        ? leave_type
+        : 'other';
+
+    const newLeave: LeaveRequest = {
+      id: `leave-${Date.now()}`,
+      academy_id: academyId,
+      student_id: student.id,
+      student_code: student.student_id,
+      student_name: student.name,
+      roll_number: student.roll_number,
+      class_name: student.class_name,
+      section: student.section,
+      from_date: String(from_date).trim(),
+      to_date: String(to_date).trim(),
+      leave_type: allowedType,
+      reason: String(reason).trim(),
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    };
+
+    db.leave_requests.push(newLeave);
+
+    const facultyToNotify = db.teachers.filter((t) => academyTeachers.has(t.id));
+    const now = new Date().toISOString();
+    facultyToNotify.forEach((tch, idx) => {
+      if (tch.user_id) {
+        db.notifications.unshift({
+          id: `notif-lreq-${Date.now()}-${idx}`,
+          user_id: tch.user_id,
+          title: 'New Student Leave Request',
+          message: `${student.name} (${student.class_name}) requested leave from ${newLeave.from_date} to ${newLeave.to_date}.`,
+          type: 'announcement',
+          is_read: false,
+          created_at: now,
+        });
+      }
+    });
+
+    saveDB();
+    res.status(201).json(newLeave);
+  }
+);
+
+studentRouter.get(
+  '/ptm',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const academyId = resolveStudentAcademyId(student);
+    const list = (db.ptm_schedules || [])
+      .filter((p) => {
+        if (p.academy_id !== academyId) return false;
+        if (p.target_student_id) return p.target_student_id === student.id;
+        if (p.class_name && !isAllClasses(p.class_name)) return isClassMatch(p.class_name, student.class_name);
+        return true;
+      })
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    res.json(list);
+  }
+);
+
+// 10C. Parent Read-Only Weekly Summary (`parent_weekly_report`)
+studentRouter.get(
+  '/parent-summary',
+  requireAcademyFeature('parent_weekly_report'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const branding = getStudentSchoolBranding(student);
+    const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+    const allAtt = db.attendance.filter((a) => a.student_id === student.id);
+    const presentTotal = allAtt.filter((a) => a.status === 'present').length;
+    const attendancePercentage = allAtt.length > 0 ? Math.round((presentTotal / allAtt.length) * 100) : 0;
+
+    const weeklyAtt = allAtt
+      .filter((a) => new Date(a.date).getTime() >= sevenDaysAgoMs)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const weeklyPresent = weeklyAtt.filter((a) => a.status === 'present').length;
+
+    const classAssignments = db.assignments.filter(
+      (a) => academyTeachers.has(a.teacher_id) && isClassMatch(a.class_name, student.class_name)
+    );
+    const submissions = db.assignment_submissions.filter((s) => s.student_id === student.id);
+
+    const marks = db.marks
+      .filter((m) => m.student_id === student.id)
+      .sort((a, b) => new Date(b.exam_date).getTime() - new Date(a.exam_date).getTime());
+    const avgMarksPct =
+      marks.length > 0
+        ? Math.round(marks.reduce((acc, m) => acc + (m.percentage || 0), 0) / marks.length)
+        : 0;
+
+    const testResults = db.test_results
+      .filter((r) => r.student_id === student.id)
+      .sort(
+        (a, b) =>
+          new Date(b.attempted_at || b.completed_at || 0).getTime() -
+          new Date(a.attempted_at || a.completed_at || 0).getTime()
+      );
+    const cbtAvgPct =
+      testResults.length > 0
+        ? Math.round(testResults.reduce((acc, r) => acc + (r.percentage || 0), 0) / testResults.length)
+        : 0;
+
+    let latestRank: number | null = null;
+    if (testResults[0]) {
+      const peers = db.test_results
+        .filter((r) => r.test_id === testResults[0].test_id)
+        .sort((a, b) => (b.marks_obtained ?? b.score_obtained ?? 0) - (a.marks_obtained ?? a.score_obtained ?? 0));
+      const idx = peers.findIndex((r) => r.student_id === student.id);
+      latestRank = idx >= 0 ? idx + 1 : testResults[0].rank || 1;
+    }
+
+    res.json({
+      student_name: student.name,
+      student_id: student.student_id,
+      roll_number: student.roll_number,
+      class_name: student.class_name,
+      section: student.section,
+      parent_name: student.parent_name || 'Guardian',
+      parent_phone: student.parent_phone || '',
+      school_name: branding.academyName,
+      school_logo: branding.academyLogo,
+      attendance_percentage: attendancePercentage,
+      weekly_present: weeklyPresent,
+      weekly_total: weeklyAtt.length,
+      weekly_attendance_log: weeklyAtt.slice(0, 7),
+      assignments_completed: submissions.length,
+      assignments_total: classAssignments.length,
+      avg_marks_percentage: avgMarksPct,
+      cbt_avg_percentage: cbtAvgPct,
+      latest_rank: latestRank,
+      recent_marks: marks.slice(0, 8).map((m) => ({
+        subject: m.subject,
+        exam_name: m.exam_name,
+        obtained: m.obtained_marks ?? m.marks_obtained ?? 0,
+        max: m.max_marks,
+        percentage: m.percentage,
+        grade: m.grade,
+        exam_date: m.exam_date,
+      })),
+      recent_tests: testResults.slice(0, 8).map((r) => ({
+        test_id: r.test_id,
+        title: r.test_title || 'CBT Test',
+        score: r.marks_obtained ?? r.score_obtained ?? 0,
+        max: r.max_marks ?? r.total_marks ?? 100,
+        percentage: r.percentage,
+        rank: r.rank,
+        percentile: r.percentile,
+      })),
+    });
+  }
+);
+
+// 10D. CBT Test Rank, Leaderboard & Weak-Topic Analysis (`cbt_rank_analytics`)
+studentRouter.get(
+  '/cbt-analytics',
+  requireAcademyFeature('cbt_rank_analytics'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const myResults = db.test_results
+      .filter((r) => r.student_id === student.id)
+      .sort(
+        (a, b) =>
+          new Date(b.attempted_at || b.completed_at || 0).getTime() -
+          new Date(a.attempted_at || a.completed_at || 0).getTime()
+      );
+
+    const topicMap = new Map<string, { topic: string; earned: number; max: number; correct: number; total: number }>();
+
+    const testComparisons = myResults.map((myRes) => {
+      const test = db.tests.find((t) => t.id === myRes.test_id);
+      const allForTest = db.test_results
+        .filter((r) => r.test_id === myRes.test_id)
+        .sort((a, b) => (b.marks_obtained ?? b.score_obtained ?? 0) - (a.marks_obtained ?? a.score_obtained ?? 0));
+
+      const myRankIdx = allForTest.findIndex((r) => r.student_id === student.id);
+      const myRank = myRankIdx >= 0 ? myRankIdx + 1 : 1;
+      const percentile =
+        allForTest.length > 1
+          ? Math.round(((allForTest.length - myRank) / (allForTest.length - 1)) * 100)
+          : 100;
+      const topperPercentage = allForTest[0]?.percentage ?? myRes.percentage;
+      const classAvgPercentage =
+        allForTest.length > 0
+          ? Math.round(allForTest.reduce((acc, r) => acc + (r.percentage || 0), 0) / allForTest.length)
+          : myRes.percentage;
+
+      // Section / Chapter breakdown for weak-topic chart
+      if (myRes.section_scores && Object.keys(myRes.section_scores).length > 0) {
+        Object.entries(myRes.section_scores).forEach(([sec, sc]) => {
+          const existing = topicMap.get(sec) || {
+            topic: sec,
+            earned: 0,
+            max: 0,
+            correct: 0,
+            total: 0,
+          };
+          existing.earned += Number(sc?.score || 0);
+          existing.max += Number(sc?.max || 0);
+          existing.correct += Number(sc?.correct || 0);
+          existing.total += Number(sc?.total || 0);
+          topicMap.set(sec, existing);
+        });
+      } else {
+        const fallbackTopic = test?.chapter || test?.subject || 'General';
+        const existing = topicMap.get(fallbackTopic) || {
+          topic: fallbackTopic,
+          earned: 0,
+          max: 0,
+          correct: 0,
+          total: 0,
+        };
+        existing.earned += myRes.marks_obtained ?? myRes.score_obtained ?? 0;
+        existing.max += myRes.max_marks ?? myRes.total_marks ?? 100;
+        existing.correct += myRes.correct_count ?? 0;
+        existing.total += myRes.total_attempted ?? 0;
+        topicMap.set(fallbackTopic, existing);
+      }
+
+      return {
+        test_id: myRes.test_id,
+        test_title: test?.title || myRes.test_title || 'CBT Test',
+        subject: test?.subject || 'General',
+        my_score: myRes.marks_obtained ?? myRes.score_obtained ?? 0,
+        max_marks: myRes.max_marks ?? myRes.total_marks ?? 100,
+        my_percentage: myRes.percentage,
+        topper_percentage: topperPercentage,
+        class_avg_percentage: classAvgPercentage,
+        rank: myRank,
+        total_participants: allForTest.length,
+        percentile,
+        accuracy: myRes.accuracy ?? 0,
+        attempted_at: myRes.attempted_at || myRes.completed_at,
+      };
+    });
+
+    const topicBreakdown = Array.from(topicMap.values())
+      .map((item) => {
+        const pct = item.max > 0 ? Math.max(0, Math.round((item.earned / item.max) * 100)) : 0;
+        const accuracy = item.total > 0 ? Math.round((item.correct / item.total) * 100) : pct;
+        return {
+          topic: item.topic,
+          percentage: pct,
+          accuracy,
+          correct: item.correct,
+          total: item.total,
+          status: pct < 50 ? 'weak' : pct < 75 ? 'moderate' : 'strong',
+        };
+      })
+      .sort((a, b) => a.percentage - b.percentage);
+
+    const bestRank =
+      testComparisons.length > 0 ? Math.min(...testComparisons.map((t) => t.rank)) : null;
+    const avgPercentile =
+      testComparisons.length > 0
+        ? Math.round(testComparisons.reduce((acc, t) => acc + t.percentile, 0) / testComparisons.length)
+        : 0;
+
+    res.json({
+      total_tests: testComparisons.length,
+      best_rank: bestRank,
+      avg_percentile: avgPercentile,
+      test_comparisons: testComparisons,
+      topic_breakdown: topicBreakdown,
+      weak_topics: topicBreakdown.filter((t) => t.percentage < 60),
+    });
+  }
+);
+
+studentRouter.get(
+  '/tests/:id/leaderboard',
+  requireAcademyFeature('cbt_rank_analytics'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const db = getDB();
+    const student = getStudentRecord(req);
+    if (!student) {
+      res.status(404).json({ error: 'Student record not found.' });
+      return;
+    }
+
+    const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+    const test = db.tests.find((t) => t.id === id && academyTeachers.has(t.teacher_id));
+    if (!test) {
+      res.status(404).json({ error: 'Test not found.' });
+      return;
+    }
+
+    const ranked = db.test_results
+      .filter((r) => r.test_id === id)
+      .sort((a, b) => (b.marks_obtained ?? b.score_obtained ?? 0) - (a.marks_obtained ?? a.score_obtained ?? 0))
+      .map((r, index, arr) => ({
+        rank: index + 1,
+        percentile: arr.length > 1 ? Math.round(((arr.length - (index + 1)) / (arr.length - 1)) * 100) : 100,
+        is_me: r.student_id === student.id,
+        student_name: r.student_name,
+        student_roll: r.student_roll || '—',
+        marks_obtained: r.marks_obtained ?? r.score_obtained ?? 0,
+        max_marks: r.max_marks ?? r.total_marks ?? 100,
+        percentage: r.percentage,
+        accuracy: r.accuracy ?? 0,
+      }));
+
+    res.json({
+      test,
+      participants: ranked.length,
+      topper_percentage: ranked[0]?.percentage ?? 0,
+      average_percentage:
+        ranked.length > 0 ? Math.round(ranked.reduce((acc, r) => acc + r.percentage, 0) / ranked.length) : 0,
+      leaderboard: ranked.slice(0, 50),
+      my_entry: ranked.find((r) => r.is_me) || null,
+    });
+  }
+);
+
 

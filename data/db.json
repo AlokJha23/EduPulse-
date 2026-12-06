@@ -116,6 +116,19 @@
       "is_active": true,
       "created_at": "2026-11-18T08:49:08.086Z",
       "updated_at": "2026-11-18T08:49:08.086Z"
+    },
+    {
+      "id": "cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "role": "TEACHER",
+      "name": "Alok Kumar",
+      "email": "alokkumar02012@gmail.com",
+      "phone": "",
+      "password_hash": "",
+      "profile_photo": "https://lh3.googleusercontent.com/a/ACg8ocI5xYzYn43EPSwennbvoBCb-z-vDYjsKLyh1cS5QPu89bbG_c4=s96-c",
+      "must_change_password": false,
+      "is_active": true,
+      "created_at": "2026-12-06T08:46:49.785Z",
+      "updated_at": "2026-12-06T08:46:49.785Z"
     }
   ],
   "teachers": [
@@ -324,6 +337,39 @@
       ],
       "bio": "Educator at SBS Global school",
       "profile_photo": ""
+    },
+    {
+      "id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "user_id": "cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "teacher_id": "alokkumar02012_cCs2W",
+      "name": "Alok Kumar",
+      "email": "alokkumar02012@gmail.com",
+      "phone": "",
+      "subject": "General Academics",
+      "institution": "Academiq Academy",
+      "classes_taught": [
+        "Class 1 - Section A",
+        "Class 2 - Section A",
+        "Class 3 - Section A",
+        "Class 4 - Section A",
+        "Class 5 - Section A",
+        "Class 6 - Section A",
+        "Class 7 - Section A",
+        "Class 8 - Section A",
+        "Class 9 - Section A",
+        "Class 10 - Section A",
+        "Class 11 - Section A",
+        "Class 12 - Section A"
+      ],
+      "bio": "Educator profile on Academiq.",
+      "profile_photo": "https://lh3.googleusercontent.com/a/ACg8ocI5xYzYn43EPSwennbvoBCb-z-vDYjsKLyh1cS5QPu89bbG_c4=s96-c",
+      "academy_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "academy_name": "Academiq Academy",
+      "academy_code": "ALOK-5754",
+      "role_in_academy": "HEAD_TEACHER",
+      "active_workspace_mode": "academy",
+      "is_owner": true,
+      "joined_at": "2026-12-06T08:46:49.785Z"
     }
   ],
   "students": [
@@ -1155,6 +1201,138 @@
       "academic_year": "2026-2027",
       "description": "Classroom for Class 12 Section A at SBS Global school",
       "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-1",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 1",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 1 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-2",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 2",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 2 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-3",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 3",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 3 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-4",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 4",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 4 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-5",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 5",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 5 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-6",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 6",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 6 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-7",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 7",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 7 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-8",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 8",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 8 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-9",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 9",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 9 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-10",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 10",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 10 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-11",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 11",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 11 Section A",
+      "student_count": 0
+    },
+    {
+      "id": "cls-cCs2WnTD-12",
+      "teacher_id": "tea_cCs2WnTDe4OWmGIi8TOT1sPRW2d2",
+      "name": "Class 12",
+      "section": "Section A",
+      "subject": "General Academics",
+      "batch": "Regular Batch",
+      "academic_year": "2026-2027",
+      "description": "Academic classroom for Class 12 Section A",
+      "student_count": 0
     }
   ],
   "attendance": [],
@@ -1167,5 +1345,10 @@
   "marks": [],
   "announcements": [],
   "notifications": [],
-  "bookmarks": []
+  "bookmarks": [],
+  "doubts": [],
+  "faculty_memos": [],
+  "chat_contacts": [],
+  "chat_sessions": [],
+  "suspended_academies": []
 }

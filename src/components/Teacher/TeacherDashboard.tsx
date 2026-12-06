@@ -18,35 +18,62 @@ import {
   Clock,
   AlertTriangle,
   Building2,
+  ShieldCheck,
 } from 'lucide-react';
+import { isSuperAdminUser } from '../../utils/rbac';
 
 interface TeacherDashboardProps {
   onNavigate: (view: string, detailId?: string) => void;
 }
 
 export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }) => {
-  const { teacher } = useAuth();
+  const { user, teacher } = useAuth();
+  const isSuperAdmin = isSuperAdminUser(user, teacher, null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        setLoading(true);
-        const [dashStats, annList] = await Promise.all([
-          api.teacher.getDashboardStats(),
-          api.teacher.getAnnouncements(),
-        ]);
-        setStats(dashStats);
-        setAnnouncements(annList.slice(0, 3));
-      } catch (err) {
-        console.error('Failed to load dashboard:', err);
-      } finally {
-        setLoading(false);
-      }
+  const loadData = async (silent = false) => {
+    const token = localStorage.getItem('edupulse_token');
+    if (!token || token === 'null' || token === 'undefined') {
+      if (!silent) setLoading(false);
+      return;
     }
+    try {
+      if (!silent) setLoading(true);
+      const [dashStats, annList] = await Promise.all([
+        api.teacher.getDashboardStats(),
+        api.teacher.getAnnouncements(),
+      ]);
+      setStats(dashStats);
+      setAnnouncements(Array.isArray(annList) ? annList.slice(0, 3) : []);
+    } catch (err: any) {
+      if (err?.status === 401 || err?.isTransient) return;
+      if (silent) {
+        console.warn('Background dashboard refresh skipped:', err?.message || err);
+        return;
+      }
+      console.warn('Failed to load dashboard:', err?.message || err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     loadData();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadData(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
 
   if (loading) {
@@ -106,6 +133,44 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           </div>
         </div>
       </div>
+
+      {/* Exclusive Owner Admin Quick Launch (Strictly visible ONLY to super admin email) */}
+      {isSuperAdmin && (
+        <div
+          id="teacher-dashboard-admin-banner"
+          className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-2xl p-4 sm:p-5 border border-emerald-700/60 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-white">
+                  Admin Control Center
+                </h2>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/30 text-[10px] font-bold text-emerald-200 uppercase">
+                  Owner Only
+                </span>
+              </div>
+              <p className="text-xs text-emerald-100/80 mt-0.5">
+                Inspect registered schools, teachers, students, active/deactive controls, and chatbot conversations.
+              </p>
+            </div>
+          </div>
+
+          <button
+            id="btn-dashboard-open-admin-console"
+            type="button"
+            onClick={() => onNavigate('platform-admin')}
+            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Open Admin Control Center</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Primary 8 Quick Action Buttons */}
       <div>

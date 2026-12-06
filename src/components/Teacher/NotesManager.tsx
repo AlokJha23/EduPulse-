@@ -51,21 +51,35 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
   const [attachments, setAttachments] = useState<MaterialAttachment[]>([]);
   const [previewImages, setPreviewImages] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const loadMaterials = async () => {
+  const loadMaterials = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.teacher.getMaterials();
       setMaterials(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadMaterials();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadMaterials(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadMaterials(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
 
   const subjectOptions = useMemo(() => {
@@ -105,6 +119,10 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
     if (!files || files.length === 0) return;
 
     Array.from(files).forEach((file: File) => {
+      if (file.size > 25 * 1024 * 1024) {
+        setStatusBanner({ type: 'error', text: `${file.name} exceeds 25 MB limit.` });
+        return;
+      }
       const reader = new FileReader();
       const isImg = file.type.startsWith('image/');
       const isPdf = file.type === 'application/pdf' || file.name.endsWith('.pdf');
@@ -112,15 +130,11 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
 
       reader.onload = (event) => {
         const dataUrl = event.target?.result as string;
-        if (isImg) {
-          setPreviewImages((prev) => [...prev, dataUrl]);
-        }
         setAttachments((prev) => [
           ...prev,
           {
             name: file.name,
             url: dataUrl,
-            dataUrl,
             type: isImg ? 'image' : isPdf ? 'pdf' : isVid ? 'video' : 'document',
             size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
           },
@@ -128,6 +142,7 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
       };
       reader.readAsDataURL(file);
     });
+    e.target.value = '';
   };
 
   const removeAttachment = (index: number) => {
@@ -137,10 +152,11 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert('Please enter a Resource Title');
+      setStatusBanner({ type: 'error', text: 'Please enter a Resource Title.' });
       return;
     }
     setSubmitting(true);
+    setStatusBanner(null);
 
     try {
       let normalizedExternalUrl = externalUrl.trim();
@@ -148,7 +164,6 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
         normalizedExternalUrl = `https://${normalizedExternalUrl}`;
       }
 
-      const primaryUrl = attachments.length > 0 ? attachments[0].url : normalizedExternalUrl || '';
       const primaryFileName = attachments.length > 0 ? attachments[0].name : `${title.trim().replace(/\s+/g, '_')}.pdf`;
       const primarySize = attachments.length > 0 ? attachments[0].size : '1.5 MB';
 
@@ -162,7 +177,7 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
         description: description.trim(),
         content_text: contentText.trim(),
         file_name: primaryFileName,
-        file_url: primaryUrl,
+        file_url: normalizedExternalUrl || '',
         file_size: primarySize,
         external_url: normalizedExternalUrl || undefined,
         allow_download: allowDownload,
@@ -180,10 +195,14 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
       setExternalUrl('');
       setAttachments([]);
       setPreviewImages([]);
-      await loadMaterials();
+      setStatusBanner({
+        type: 'success',
+        text: `Study note published and delivered to ${className || 'All Classes'}.`,
+      });
+      await loadMaterials(true);
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'Failed to save study material.');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to save study material.' });
     } finally {
       setSubmitting(false);
     }
@@ -194,9 +213,11 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
     if (!confirm('Are you sure you want to delete this study resource?')) return;
     try {
       await api.teacher.deleteMaterial(id);
-      await loadMaterials();
-    } catch (err) {
+      setStatusBanner({ type: 'success', text: 'Study note deleted.' });
+      await loadMaterials(true);
+    } catch (err: any) {
       console.error(err);
+      setStatusBanner({ type: 'error', text: err?.message || 'Failed to delete material.' });
     }
   };
 
@@ -224,6 +245,21 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
           <span>Upload New Material (Pics / PDF / Extra)</span>
         </button>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Filter & Search Bar */}
       <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-center gap-3">
@@ -283,7 +319,10 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredMaterials.map((mat) => {
             const hasAttachments = mat.attachments && mat.attachments.length > 0;
-            const previewImg = mat.preview_images?.[0] || (mat.material_type === 'image' ? mat.file_url : null);
+            const previewImg =
+              mat.preview_images?.[0] ||
+              mat.attachments?.find((a) => a.type === 'image')?.url ||
+              (mat.material_type === 'image' ? mat.file_url : null);
 
             return (
               <div

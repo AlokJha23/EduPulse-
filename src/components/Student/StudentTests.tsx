@@ -1,29 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
-import { Test, TestQuestion, TestResult } from '../../types';
+import { Test, TestResult } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { CbtAnalyticsPanel } from './CbtAnalyticsPanel';
 import {
   Clock,
   Award,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Play,
-  RotateCcw,
   ArrowRight,
   ArrowLeft,
   Sparkles,
-  Check,
   X,
   FileText,
-  BarChart2,
   Bookmark,
   ShieldCheck,
-  ChevronRight,
-  Layers,
-  HelpCircle,
-  Maximize2,
-  Minimize2,
+  BarChart3,
+  Trophy,
 } from 'lucide-react';
 
 interface StudentTestsProps {
@@ -33,9 +27,12 @@ interface StudentTestsProps {
 type QuestionStatus = 'not_visited' | 'not_answered' | 'answered' | 'marked_for_review' | 'answered_marked_for_review';
 
 export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId }) => {
-  const { student, user } = useAuth();
+  const { student, user, hasFeature } = useAuth();
+  const canUseRankAnalytics = hasFeature('cbt_rank_analytics');
+  const [activeMainTab, setActiveMainTab] = useState<'tests' | 'analytics'>('tests');
   const [tests, setTests] = useState<Test[]>([]);
   const [loading, setLoading] = useState(true);
+  const [quickLeaderboard, setQuickLeaderboard] = useState<any | null>(null);
 
   // Active CBT Test Session
   const [activeTest, setActiveTest] = useState<Test | null>(null);
@@ -53,21 +50,38 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
   const [reviewTest, setReviewTest] = useState<Test | null>(null);
   const [solutionFilter, setSolutionFilter] = useState<'all' | 'correct' | 'incorrect' | 'unattempted'>('all');
 
-  const loadTests = async () => {
+  const loadTests = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.student.getTests();
       setTests(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadTests();
   }, []);
+
+  useEffect(() => {
+    if (activeTest || testResult) return;
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadTests(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadTests(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
+  }, [activeTest, testResult]);
 
   useEffect(() => {
     if (initialDetailTestId && tests.length > 0 && !activeTest && !testResult) {
@@ -271,8 +285,40 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
                 Standard computerized tests with exact timer, negative marking (+4/-1), question palettes, and instant rank analytics.
               </p>
             </div>
+
+            {canUseRankAnalytics && (
+              <div className="flex bg-white border border-slate-200 p-1 rounded-xl text-xs font-semibold shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveMainTab('tests')}
+                  className={`px-3.5 py-2 rounded-lg transition-colors cursor-pointer ${
+                    activeMainTab === 'tests'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Available CBT Tests
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMainTab('analytics')}
+                  className={`px-3.5 py-2 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    activeMainTab === 'analytics'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Rank, Leaderboard & Weak Topics</span>
+                </button>
+              </div>
+            )}
           </div>
 
+          {canUseRankAnalytics && activeMainTab === 'analytics' ? (
+            <CbtAnalyticsPanel />
+          ) : (
+            <>
           {/* Test Cards Grid */}
           {loading ? (
             <div className="py-12 text-center text-slate-400 text-xs">Loading available tests...</div>
@@ -330,25 +376,47 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
                       </div>
                     </div>
 
-                    <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
+                    <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400">
                         Marking: +4 (Correct), -1 (Incorrect)
                       </span>
 
-                      <button
-                        type="button"
-                        disabled={startingTestId === test.id}
-                        onClick={() => handleStartTest(test)}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                        <span>{startingTestId === test.id ? 'Loading Test...' : (test as any).is_completed ? 'View Result' : 'Start Test'}</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {canUseRankAnalytics && (test as any).is_completed && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await api.student.getTestLeaderboard(test.id);
+                                setQuickLeaderboard(res);
+                              } catch (err: any) {
+                                alert(err.message || 'Unable to load leaderboard.');
+                              }
+                            }}
+                            className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trophy className="w-3.5 h-3.5" />
+                            <span>Leaderboard</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={startingTestId === test.id}
+                          onClick={() => handleStartTest(test)}
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          <span>{startingTestId === test.id ? 'Loading Test...' : (test as any).is_completed ? 'View Result' : 'Start Test'}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               })}
             </div>
+          )}
+            </>
           )}
         </div>
       )}
@@ -910,21 +978,102 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
             </div>
 
             {/* Scorecard Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-slate-500">
                 Test evaluation saved to your student academic performance ledger.
               </span>
 
+              <div className="flex items-center gap-2">
+                {canUseRankAnalytics && reviewTest?.id && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await api.student.getTestLeaderboard(reviewTest.id);
+                        setQuickLeaderboard(res);
+                      } catch (err: any) {
+                        alert(err.message || 'Unable to load leaderboard.');
+                      }
+                    }}
+                    className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Class Leaderboard</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTestResult(null);
+                    setReviewTest(null);
+                  }}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
+                >
+                  Back to Tests Dashboard
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Class Leaderboard Modal (Gated by cbt_rank_analytics) */}
+      {canUseRankAnalytics && quickLeaderboard && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[85vh] overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-amber-600" />
+                  <span>{quickLeaderboard.test?.title || 'Class Leaderboard'}</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {quickLeaderboard.participants} Participants • Topper: {quickLeaderboard.topper_percentage}% • Class Avg:{' '}
+                  {quickLeaderboard.average_percentage}%
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  setTestResult(null);
-                  setReviewTest(null);
-                }}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
+                onClick={() => setQuickLeaderboard(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                Back to Tests Dashboard
+                <X className="w-5 h-5" />
               </button>
+            </div>
+            <div className="overflow-y-auto p-4 sm:p-5">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Rank</th>
+                    <th className="px-3 py-2 font-semibold">Student</th>
+                    <th className="px-3 py-2 font-semibold">Score</th>
+                    <th className="px-3 py-2 font-semibold">Accuracy</th>
+                    <th className="px-3 py-2 font-semibold">Percentile</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(quickLeaderboard.leaderboard || []).map((row: any) => (
+                    <tr
+                      key={`${row.rank}-${row.student_roll}`}
+                      className={row.is_me ? 'bg-indigo-50/70 font-semibold' : 'hover:bg-slate-50'}
+                    >
+                      <td className="px-3 py-2.5 font-black text-slate-900">#{row.rank}</td>
+                      <td className="px-3 py-2.5">
+                        <span className="text-slate-900">
+                          {row.student_name} {row.is_me ? '(You)' : ''}
+                        </span>
+                        <span className="block text-[11px] text-slate-500">Roll #{row.student_roll}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-indigo-700 font-bold">
+                        {row.marks_obtained}/{row.max_marks} ({row.percentage}%)
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700">{row.accuracy}%</td>
+                      <td className="px-3 py-2.5 text-emerald-700 font-semibold">{row.percentile}%ile</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

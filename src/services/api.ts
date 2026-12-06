@@ -21,8 +21,31 @@ import { OfflineStorageEngine } from './offlineStorage';
 
 const API_BASE = '/api';
 
+function getValidToken(): string | null {
+  try {
+    const token = localStorage.getItem('edupulse_token');
+    if (!token || token === 'null' || token === 'undefined' || !token.trim()) {
+      return null;
+    }
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+function notifyAuthExpired() {
+  try {
+    localStorage.removeItem('edupulse_token');
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('academiq:auth-expired'));
+  }
+}
+
 function getHeaders(): HeadersInit {
-  const token = localStorage.getItem('edupulse_token');
+  const token = getValidToken();
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
   };
@@ -44,23 +67,104 @@ function buildQueryString(params?: Record<string, any>): string {
   return str ? `?${str}` : '';
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
+class HttpError extends Error {
+  status: number;
+  isTransient: boolean;
+  constructor(message: string, status: number, isTransient = false) {
+    super(message);
+    this.status = status;
+    this.isTransient = isTransient;
+    this.name = 'HttpError';
+  }
+}
+
+function shouldUseOfflineFallback(err: unknown): boolean {
+  if (err && typeof err === 'object' && (err as any).name === 'AbortError') {
+    return false;
+  }
+  if (err instanceof HttpError) {
+    // Allow fallback ONLY for transient HTML/proxy/gateway responses (e.g. during server restart),
+    // never swallow real JSON/API errors (400/401/403/404/413/500).
+    return err.isTransient;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return true;
+  }
+  // Network-level errors (e.g. TypeError: Failed to fetch when server unreachable)
+  return true;
+}
+
+function isHtmlOrGatewayResponse(res: Response, contentType: string, rawText: string): boolean {
+  if (res.status === 502 || res.status === 503 || res.status === 504) return true;
+  const trimmed = rawText.trim().toLowerCase();
+  return (
+    contentType.toLowerCase().includes('text/html') ||
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html')
+  );
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  init?: RequestInit,
+  options?: { isAuthAttempt?: boolean }
+): Promise<T> {
+  const res = await fetch(url, init);
+  const contentType = res.headers.get('content-type') || '';
+  if (
+    (!init?.method || init.method.toUpperCase() === 'GET') &&
+    !contentType.includes('application/json') &&
+    res.status !== 401 &&
+    res.status !== 403 &&
+    res.status !== 404
+  ) {
+    const preview = await res.clone().text();
+    if (isHtmlOrGatewayResponse(res, contentType, preview)) {
+      await new Promise((r) => setTimeout(r, 350));
+      const retryRes = await fetch(url, init);
+      return await handleResponse<T>(retryRes, options);
+    }
+  }
+  return await handleResponse<T>(res, options);
+}
+
+async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: boolean }): Promise<T> {
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     const rawText = await res.text();
+    const transient =
+      res.status !== 401 &&
+      res.status !== 403 &&
+      res.status !== 404 &&
+      isHtmlOrGatewayResponse(res, contentType, rawText);
+
     if (!res.ok) {
-      throw new Error(`Server returned ${res.status}: ${res.statusText || 'Request failed'}`);
+      if (res.status === 401 && !options?.isAuthAttempt) {
+        notifyAuthExpired();
+      }
+      throw new HttpError(
+        `Server returned ${res.status}: ${res.statusText || 'Request failed'}`,
+        res.status,
+        transient
+      );
     }
     try {
       return JSON.parse(rawText) as T;
     } catch {
-      throw new Error(`Invalid response format from server (expected JSON, received ${contentType || 'text'})`);
+      throw new HttpError(
+        `Invalid response format from server (expected JSON, received ${contentType || 'text'})`,
+        res.status || 500,
+        transient
+      );
     }
   }
 
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || 'An unexpected error occurred.');
+    if (res.status === 401 && !options?.isAuthAttempt) {
+      notifyAuthExpired();
+    }
+    throw new HttpError(data.error || 'An unexpected error occurred.', res.status, false);
   }
   return data as T;
 }
@@ -74,8 +178,9 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier, password }),
       });
-      return await handleResponse<AuthResponse>(res);
-    } catch {
+      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.login(identifier, password) as AuthResponse;
     }
   },
@@ -89,7 +194,7 @@ export const api = {
       });
       return await handleResponse<{ valid: boolean; academy_name?: string; academy_code?: string; academy_logo?: string; error?: string }>(res);
     } catch (err: any) {
-      // Offline fallback verification
+      if (!shouldUseOfflineFallback(err)) throw err;
       const validCodes = ['TEACHER2026', 'FACULTY@ACADEMIQ', 'ACAD2026', 'ADMIN@FACULTY2026'];
       const clean = (passcode || '').trim().toUpperCase();
       if (validCodes.includes(clean) || clean.startsWith('ACAD-')) {
@@ -106,8 +211,9 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      return await handleResponse<AuthResponse>(res);
-    } catch {
+      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.teacherSignup(payload) as AuthResponse;
     }
   },
@@ -119,8 +225,9 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier, password }),
       });
-      return await handleResponse<AuthResponse>(res);
-    } catch {
+      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.login(identifier, password) as AuthResponse;
     }
   },
@@ -137,18 +244,22 @@ export const api = {
         body: JSON.stringify(payload),
       });
       return await handleResponse<{ success: boolean; message: string }>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.changePassword(payload);
     }
   },
 
   async getMe(): Promise<any> {
+    if (!getValidToken()) {
+      throw new HttpError('Authentication required. No token provided.', 401);
+    }
     try {
-      const res = await fetch(`${API_BASE}/auth/me`, {
+      return await fetchJsonWithRetry<any>(`${API_BASE}/auth/me`, {
         headers: getHeaders(),
       });
-      return await handleResponse<any>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.getMe();
     }
   },
@@ -160,7 +271,8 @@ export const api = {
         headers: getHeaders(),
       });
       return await handleResponse<NotificationItem[]>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.getNotifications();
     }
   },
@@ -172,7 +284,8 @@ export const api = {
         headers: getHeaders(),
       });
       return await handleResponse<any>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.markNotificationRead(id);
     }
   },
@@ -184,7 +297,8 @@ export const api = {
         headers: getHeaders(),
       });
       return await handleResponse<any>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.markAllNotificationsRead();
     }
   },
@@ -198,7 +312,7 @@ export const api = {
       });
       return await handleResponse<{ results: Array<{ id: string; title: string; subtitle: string; type: string }> }>(res);
     } catch (err: any) {
-      if (err?.name === 'AbortError') throw err;
+      if (err?.name === 'AbortError' || !shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.search(query);
     }
   },
@@ -211,9 +325,10 @@ export const api = {
         body: JSON.stringify(fileData),
       });
       return await handleResponse<{ url: string; name: string; size: string }>(res);
-    } catch {
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
       return {
-        url: fileData.fileData || 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=800&auto=format&fit=crop&q=80',
+        url: fileData.fileData || '',
         name: fileData.fileName,
         size: fileData.fileSize || '1.8 MB',
       };
@@ -229,7 +344,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<Doubt[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getDoubts(params);
       }
     },
@@ -242,7 +358,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<Doubt>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createDoubt(payload);
       }
     },
@@ -255,7 +372,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<DoubtReply>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         const me = OfflineStorageEngine.getMe();
         return OfflineStorageEngine.replyDoubt(doubtId, payload, {
           id: me.user.id,
@@ -273,7 +391,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ upvotes: number; hasUpvoted: boolean }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         const me = OfflineStorageEngine.getMe();
         return OfflineStorageEngine.toggleDoubtUpvote(doubtId, me.user.id);
       }
@@ -287,7 +406,8 @@ export const api = {
           body: JSON.stringify({ status }),
         });
         return await handleResponse<Doubt>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateDoubtStatus(doubtId, status);
       }
     },
@@ -296,12 +416,16 @@ export const api = {
   // Teacher Endpoints
   teacher: {
     async getDashboardStats(): Promise<DashboardStats> {
+      if (!getValidToken()) {
+        notifyAuthExpired();
+        throw new HttpError('Session expired. Please sign in again.', 401);
+      }
       try {
-        const res = await fetch(`${API_BASE}/teacher/dashboard-stats`, {
+        return await fetchJsonWithRetry<DashboardStats>(`${API_BASE}/teacher/dashboard-stats`, {
           headers: getHeaders(),
         });
-        return await handleResponse<DashboardStats>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTeacherDashboardStats();
       }
     },
@@ -312,7 +436,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<ClassGroup[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getClasses();
       }
     },
@@ -325,7 +450,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<ClassGroup>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createClass(payload);
       }
     },
@@ -338,7 +464,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<ClassGroup>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateClass(id, payload);
       }
     },
@@ -350,7 +477,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteClass(id);
       }
     },
@@ -362,7 +490,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<StudentProfile[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStudents(params);
       }
     },
@@ -375,7 +504,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<{ student: StudentProfile; credentials: any; message: string }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.addStudent(payload);
       }
     },
@@ -388,7 +518,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateStudent(id, payload);
       }
     },
@@ -400,7 +531,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ student_id: string; temporary_password: string; student_name: string }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.resetStudentPassword(id);
       }
     },
@@ -413,7 +545,8 @@ export const api = {
           body: JSON.stringify({ is_active }),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.toggleStudentStatus(id, is_active);
       }
     },
@@ -425,7 +558,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ success: boolean; message: string }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteStudent(id);
       }
     },
@@ -436,7 +570,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStudentDetail(id);
       }
     },
@@ -450,7 +585,8 @@ export const api = {
         });
         const res = await fetch(`${API_BASE}/teacher/attendance${qs}`, { headers: getHeaders() });
         return await handleResponse<{ date: string; records: any[] }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAttendance(date, className, section);
       }
     },
@@ -463,7 +599,8 @@ export const api = {
           body: JSON.stringify({ date, records }),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.saveAttendance(date, records);
       }
     },
@@ -475,7 +612,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<StudyMaterial[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMaterials(params);
       }
     },
@@ -488,7 +626,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<StudyMaterial>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createMaterial(payload);
       }
     },
@@ -500,7 +639,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteMaterial(id);
       }
     },
@@ -511,7 +651,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<Assignment[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAssignments();
       }
     },
@@ -524,7 +665,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<Assignment>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createAssignment(payload);
       }
     },
@@ -536,7 +678,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteAssignment(id);
       }
     },
@@ -547,7 +690,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ assignment: Assignment; submissions: any[] }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAssignmentSubmissions(id);
       }
     },
@@ -560,7 +704,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.gradeSubmission(assignmentId, payload);
       }
     },
@@ -571,7 +716,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<Test[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTests();
       }
     },
@@ -584,7 +730,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<Test>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createTest(payload);
       }
     },
@@ -596,7 +743,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteTest(id);
       }
     },
@@ -607,7 +755,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ test: Test; questions: any[]; results: TestResult[] }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTestResults(id);
       }
     },
@@ -619,7 +768,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<AcademicMarkEntry[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMarks(params);
       }
     },
@@ -632,7 +782,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<AcademicMarkEntry>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.addMark(payload);
       }
     },
@@ -644,18 +795,19 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteMark(id);
       }
     },
 
     async getAnnouncements(): Promise<Announcement[]> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/announcements`, {
+        return await fetchJsonWithRetry<Announcement[]>(`${API_BASE}/teacher/announcements`, {
           headers: getHeaders(),
         });
-        return await handleResponse<Announcement[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAnnouncements();
       }
     },
@@ -668,7 +820,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<Announcement>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.createAnnouncement(payload);
       }
     },
@@ -680,7 +833,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteAnnouncement(id);
       }
     },
@@ -691,7 +845,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getReportsSummary();
       }
     },
@@ -702,7 +857,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMe().teacher;
       }
     },
@@ -715,7 +871,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateTeacherProfile(payload);
       }
     },
@@ -734,7 +891,8 @@ export const api = {
             total_classes: number;
           };
         }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTeacherSchoolProfile();
       }
     },
@@ -751,7 +909,8 @@ export const api = {
           school_profile: SchoolProfileDetails;
           message: string;
         }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateTeacherSchoolProfile(payload);
       }
     },
@@ -781,7 +940,7 @@ export const api = {
           available_workspaces?: any[];
         }>(res);
       } catch (err) {
-        console.warn('Using offline/cached faculty staff data:', err);
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStaff();
       }
     },
@@ -794,7 +953,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.inviteStaff(payload);
       }
     },
@@ -807,7 +967,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.joinAcademy(payload);
       }
     },
@@ -820,7 +981,8 @@ export const api = {
           body: JSON.stringify({ mode }),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.switchWorkspace(mode);
       }
     },
@@ -832,7 +994,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.leaveAcademy();
       }
     },
@@ -844,7 +1007,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return { success: true };
       }
     },
@@ -857,7 +1021,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateAcademyBranding(payload);
       }
     },
@@ -870,21 +1035,200 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.postStaffMemo(payload);
       }
+    },
+
+    // Gated Module 1: Bulk CSV Student Import
+    async bulkImportStudents(rows: Array<Record<string, any>>) {
+      const res = await fetch(`${API_BASE}/teacher/students/bulk-import`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ rows }),
+      });
+      return await handleResponse<{
+        created: Array<{ student: StudentProfile; credentials: any }>;
+        skipped: Array<{ row: number; name?: string; reason: string }>;
+        message: string;
+      }>(res);
+    },
+
+    // Gated Module 2: Exam Admit Card Configuration
+    async getAdmitCardConfigs() {
+      const res = await fetch(`${API_BASE}/teacher/admit-cards/config`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    async saveAdmitCardConfig(payload: {
+      exam_name: string;
+      class_name: string;
+      center_name?: string;
+      reporting_time?: string;
+      instructions?: string;
+      schedule: Array<{ subject: string; date: string; time: string }>;
+    }) {
+      const res = await fetch(`${API_BASE}/teacher/admit-cards/config`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    // Gated Module 3: Question Bank & AI Test Generator
+    async getQuestionBank(params?: {
+      subject?: string;
+      chapter?: string;
+      difficulty?: string;
+      class_name?: string;
+      search?: string;
+    }) {
+      const qs = buildQueryString(params);
+      const res = await fetch(`${API_BASE}/teacher/question-bank${qs}`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    async addQuestionBankItems(payload: any | any[]) {
+      const res = await fetch(`${API_BASE}/teacher/question-bank`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(Array.isArray(payload) ? { items: payload } : payload),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async deleteQuestionBankItem(id: string) {
+      const res = await fetch(`${API_BASE}/teacher/question-bank/${id}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async aiGenerateTestQuestions(payload: {
+      topic: string;
+      subject: string;
+      class_name: string;
+      difficulty: 'easy' | 'medium' | 'hard';
+      count: number;
+      positive_marks?: number;
+      negative_marks?: number;
+      save_to_bank?: boolean;
+    }) {
+      const res = await fetch(`${API_BASE}/teacher/tests/ai-generate`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<{ questions: any[]; saved_to_bank_count?: number }>(res);
+    },
+
+    // Gated Module 4: Student Leave & PTM Management
+    async getLeaves() {
+      const res = await fetch(`${API_BASE}/teacher/leaves`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    async reviewLeave(id: string, payload: { status: 'approved' | 'rejected'; teacher_remarks?: string }) {
+      const res = await fetch(`${API_BASE}/teacher/leaves/${id}`, {
+        method: 'PATCH',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async getPtmSchedules() {
+      const res = await fetch(`${API_BASE}/teacher/ptm`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    async createPtmSchedule(payload: {
+      title: string;
+      meeting_date: string;
+      time_slot: string;
+      mode: 'online' | 'offline';
+      meeting_link?: string;
+      location?: string;
+      class_name?: string;
+      target_student_id?: string;
+      notes?: string;
+    }) {
+      const res = await fetch(`${API_BASE}/teacher/ptm`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async deletePtmSchedule(id: string) {
+      const res = await fetch(`${API_BASE}/teacher/ptm/${id}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    // Gated Module 5: Parent Weekly Progress Report & Email Dispatch
+    async getParentReports(class_name?: string) {
+      const qs = buildQueryString(class_name ? { class_name } : undefined);
+      const res = await fetch(`${API_BASE}/teacher/parent-reports${qs}`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ reports: any[]; school: any }>(res);
+    },
+
+    async sendParentWeeklyEmail(
+      studentId: string,
+      payload?: { parent_email?: string; custom_note?: string }
+    ) {
+      const res = await fetch(`${API_BASE}/teacher/parent-reports/${studentId}/send-email`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload || {}),
+      });
+      return await handleResponse<{
+        status: 'sent' | 'preview_only';
+        reason?: string;
+        recipient?: string;
+        summary_text: string;
+        subject: string;
+      }>(res);
+    },
+
+    // Gated Module 6: CBT Test Analytics & Leaderboard
+    async getTestAnalytics(testId: string) {
+      const res = await fetch(`${API_BASE}/teacher/tests/${testId}/analytics`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
     },
   },
 
   // Student Endpoints
   student: {
     async getDashboard() {
+      if (!getValidToken()) {
+        notifyAuthExpired();
+        throw new HttpError('Session expired. Please sign in again.', 401);
+      }
       try {
-        const res = await fetch(`${API_BASE}/student/dashboard`, {
+        return await fetchJsonWithRetry<any>(`${API_BASE}/student/dashboard`, {
           headers: getHeaders(),
         });
-        return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         const me = OfflineStorageEngine.getMe();
         const results = me?.student?.id
           ? OfflineStorageEngine.getDB().test_results.filter((r) => r.student_id === me.student.id)
@@ -912,7 +1256,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<StudyMaterial[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMaterials(params);
       }
     },
@@ -924,7 +1269,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ is_bookmarked: boolean }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.toggleBookmark(materialId);
       }
     },
@@ -935,7 +1281,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAssignments();
       }
     },
@@ -948,7 +1295,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.submitAssignment(id, payload);
       }
     },
@@ -959,7 +1307,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTests();
       }
     },
@@ -970,7 +1319,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<{ test: Test; questions: any[]; existing_result?: TestResult | null }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTestToTake(id);
       }
     },
@@ -983,7 +1333,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<{ result: TestResult; message: string }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         const answers = 'answers' in payload ? payload.answers : payload;
         return OfflineStorageEngine.submitTest(id, answers);
       }
@@ -995,7 +1346,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStudentAttendance();
       }
     },
@@ -1006,7 +1358,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<AcademicMarkEntry[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMarks();
       }
     },
@@ -1017,7 +1370,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<Announcement[]>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAnnouncements();
       }
     },
@@ -1028,7 +1382,8 @@ export const api = {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMe().student;
       }
     },
@@ -1050,7 +1405,8 @@ export const api = {
           body: JSON.stringify(payload),
         });
         return await handleResponse<any>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.updateStudentProfile(payload);
       }
     },
@@ -1069,9 +1425,250 @@ export const api = {
             visible_extras: Array<{ key: StudentVisibleSchoolField; label: string; value: string }>;
           };
         }>(res);
-      } catch {
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStudentSchoolProfile();
       }
+    },
+
+    // Gated Module 2: Student Admit Card & ID Data
+    async getAdmitCard() {
+      const res = await fetch(`${API_BASE}/student/admit-card`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ student: any; school: any; admit_configs: any[] }>(res);
+    },
+
+    // Gated Module 4: Student Leave & PTM
+    async getLeaves() {
+      const res = await fetch(`${API_BASE}/student/leaves`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    async submitLeave(payload: {
+      from_date: string;
+      to_date: string;
+      leave_type: 'sick' | 'family' | 'academic' | 'other';
+      reason: string;
+    }) {
+      const res = await fetch(`${API_BASE}/student/leaves`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async getPtmSchedules() {
+      const res = await fetch(`${API_BASE}/student/ptm`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any[]>(res);
+    },
+
+    // Gated Module 5: Parent Read-Only Weekly Summary
+    async getParentSummary() {
+      const res = await fetch(`${API_BASE}/student/parent-summary`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    // Gated Module 6: CBT Test Rank, Leaderboard & Weak Topics
+    async getCbtAnalytics() {
+      const res = await fetch(`${API_BASE}/student/cbt-analytics`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async getTestLeaderboard(testId: string) {
+      const res = await fetch(`${API_BASE}/student/tests/${testId}/leaderboard`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+  },
+
+  // Built-in Support & Academic Assistant
+  chatbot: {
+    async trackOpen(payload: {
+      sessionId: string;
+      visitorName?: string;
+      visitorEmail?: string;
+      visitorPhone?: string;
+      visitorStatus?: string;
+    }): Promise<void> {
+      try {
+        await fetch(`${API_BASE}/chatbot/open`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // Silent background telemetry ignore
+      }
+    },
+
+    async submitContact(payload: {
+      sessionId?: string;
+      name: string;
+      email?: string;
+      phone?: string;
+      status?: string;
+    }): Promise<{ success: boolean; contact: any }> {
+      const res = await fetch(`${API_BASE}/chatbot/contact`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<{ success: boolean; contact: any }>(res);
+    },
+
+    async sendMessage(payload: {
+      sessionId?: string;
+      message: string;
+      history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+      visitorName?: string;
+      visitorEmail?: string;
+      visitorPhone?: string;
+      visitorStatus?: string;
+    }): Promise<{ reply: string; timestamp: string }> {
+      const res = await fetch(`${API_BASE}/chatbot/message`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<{ reply: string; timestamp: string }>(res);
+    },
+  },
+
+  // Exclusive Platform Owner Admin Endpoints
+  superAdmin: {
+    async getOverview() {
+      const res = await fetch(`${API_BASE}/super-admin/overview`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ stats: any; recent_activity: any[] }>(res);
+    },
+
+    async getChatbotSessions() {
+      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ sessions: any[]; contacts: any[] }>(res);
+    },
+
+    async markSessionReviewed(id: string, reviewed: boolean) {
+      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions/${id}/review`, {
+        method: 'PATCH',
+        headers: getHeaders(),
+        body: JSON.stringify({ reviewed }),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async deleteChatSession(id: string) {
+      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions/${id}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async getSchools() {
+      const res = await fetch(`${API_BASE}/super-admin/schools`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ schools: any[] }>(res);
+    },
+
+    async getSchoolDetail(academyId: string) {
+      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async toggleSchoolStatus(academyId: string, is_active: boolean) {
+      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/status`, {
+        method: 'PATCH',
+        headers: getHeaders(),
+        body: JSON.stringify({ is_active }),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async updateSchoolFeatures(academyId: string, enabled_features: string[]) {
+      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/features`, {
+        method: 'PUT',
+        headers: getHeaders(),
+        body: JSON.stringify({ enabled_features }),
+      });
+      return await handleResponse<{
+        success: boolean;
+        academy_id: string;
+        enabled_features: string[];
+        message: string;
+      }>(res);
+    },
+
+    async getUsers() {
+      const res = await fetch(`${API_BASE}/super-admin/users`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ members: any[] }>(res);
+    },
+
+    async toggleUserStatus(userId: string, is_active: boolean) {
+      const res = await fetch(`${API_BASE}/super-admin/users/${userId}/status`, {
+        method: 'PATCH',
+        headers: getHeaders(),
+        body: JSON.stringify({ is_active }),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async getSchoolPreview(academyId: string) {
+      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/preview`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    },
+
+    async resetUserPassword(userId: string) {
+      const res = await fetch(`${API_BASE}/super-admin/users/${encodeURIComponent(userId)}/reset-password`, {
+        method: 'POST',
+        headers: getHeaders(),
+      });
+      return await handleResponse<{
+        success: boolean;
+        user_id: string;
+        role: 'TEACHER' | 'STUDENT';
+        name: string;
+        email: string;
+        login_id: string;
+        academy_name: string;
+        temporary_password: string;
+        must_change_password: boolean;
+        message: string;
+      }>(res);
+    },
+
+    async broadcast(payload: {
+      target: 'all_users' | 'all_teachers' | 'all_students' | 'academy';
+      academy_id?: string;
+      title: string;
+      message: string;
+    }) {
+      const res = await fetch(`${API_BASE}/super-admin/broadcast`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
     },
   },
 };

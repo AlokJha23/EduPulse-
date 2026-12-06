@@ -24,14 +24,22 @@ import {
   FileText,
   Award,
   Trash2,
+  FileSpreadsheet,
+  IdCard,
 } from 'lucide-react';
+import { BulkCsvImportModal } from './BulkCsvImportModal';
+import { AdmitCardConfigModal } from './AdmitCardConfigModal';
+import { generateStudentIdCardsPDF } from '../../utils/cardPdfExport';
 
 interface StudentManagementProps {
   initialDetailStudentId?: string;
 }
 
 export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDetailStudentId }) => {
-  const { teacher } = useAuth();
+  const { teacher, hasFeature } = useAuth();
+  const canBulkCsv = hasFeature('bulk_csv_import');
+  const canIdAdmitCards = hasFeature('id_admit_cards');
+
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -41,6 +49,8 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isBulkCsvOpen, setIsBulkCsvOpen] = useState(false);
+  const [isAdmitCardModalOpen, setIsAdmitCardModalOpen] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<any | null>(null);
   const [resetCredentials, setResetCredentials] = useState<any | null>(null);
   const [selectedStudentDetail, setSelectedStudentDetail] = useState<any | null>(null);
@@ -209,18 +219,42 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
           </p>
         </div>
 
-        <button
-          id="open-add-student-modal-btn"
-          type="button"
-          onClick={() => {
-            setIsAddModalOpen(true);
-            setFormError('');
-          }}
-          className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer shrink-0"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Add New Student</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canBulkCsv && (
+            <button
+              type="button"
+              onClick={() => setIsBulkCsvOpen(true)}
+              className="px-3.5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <span>Bulk CSV Import</span>
+            </button>
+          )}
+
+          {canIdAdmitCards && (
+            <button
+              type="button"
+              onClick={() => setIsAdmitCardModalOpen(true)}
+              className="px-3.5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            >
+              <IdCard className="w-4 h-4 text-indigo-600" />
+              <span>ID & Admit Cards</span>
+            </button>
+          )}
+
+          <button
+            id="open-add-student-modal-btn"
+            type="button"
+            onClick={() => {
+              setIsAddModalOpen(true);
+              setFormError('');
+            }}
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer shrink-0"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add New Student</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters Bar */}
@@ -734,7 +768,26 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canIdAdmitCards && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        generateStudentIdCardsPDF([detailStudent], {
+                          academy_name: teacher?.academy_name || teacher?.institution || 'Academic Institute',
+                          academy_code: teacher?.academy_code,
+                          academy_logo: teacher?.academy_logo,
+                          principal_name: teacher?.school_profile?.principal_name,
+                          contact_phone: teacher?.school_profile?.contact_phone || teacher?.phone,
+                        })
+                      }
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <IdCard className="w-3.5 h-3.5" />
+                      <span>ID Card PDF</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -998,6 +1051,21 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
             </div>
           </div>
         </div>
+      )}
+
+      {canBulkCsv && isBulkCsvOpen && (
+        <BulkCsvImportModal
+          onClose={() => setIsBulkCsvOpen(false)}
+          onImported={() => loadStudents()}
+        />
+      )}
+
+      {canIdAdmitCards && isAdmitCardModalOpen && (
+        <AdmitCardConfigModal
+          students={students}
+          teacher={teacher}
+          onClose={() => setIsAdmitCardModalOpen(false)}
+        />
       )}
     </div>
   );

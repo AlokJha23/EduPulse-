@@ -12,13 +12,16 @@ import {
   BookOpen,
   Building2,
   ArrowRightLeft,
+  ShieldCheck,
 } from 'lucide-react';
 import { CompactNetworkBadge } from './NetworkStatusIndicator';
+import { isSuperAdminUser } from '../../utils/rbac';
 
 interface NavbarProps {
   onOpenNotifications?: () => void;
   onOpenSearch: () => void;
   onOpenSchoolProfile?: () => void;
+  onOpenAdminConsole?: () => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   activeView?: string;
@@ -28,6 +31,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenNotifications,
   onOpenSearch,
   onOpenSchoolProfile,
+  onOpenAdminConsole,
   isSidebarOpen,
   onToggleSidebar,
   activeView,
@@ -44,6 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     user?.role?.toLowerCase() === 'teacher';
 
   const isAcademyMode = teacher?.active_workspace_mode === 'academy';
+  const isSuperAdmin = isSuperAdminUser(user, teacher, student);
 
   const handleQuickWorkspaceToggle = async () => {
     try {
@@ -133,6 +138,25 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Right: Notification Center & Profile */}
       <div className="flex items-center gap-2 sm:gap-3">
+        {/* Exclusive Admin Console Trigger (Visible ONLY to super admin email) */}
+        {isSuperAdmin && onOpenAdminConsole && (
+          <button
+            id="navbar-admin-console-btn"
+            type="button"
+            onClick={onOpenAdminConsole}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shrink-0 ${
+              activeView === 'platform-admin'
+                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 shadow-2xs'
+            }`}
+            title="Open Owner Admin Control Center"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xs:inline sm:inline">Admin Console</span>
+            <span className="xs:hidden sm:hidden">Admin</span>
+          </button>
+        )}
+
         {/* Workspace Mode Indicator for Teachers */}
         {isTeacher && (
           <button
@@ -247,6 +271,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
 
                 <div className="py-1">
+                  {isSuperAdmin && onOpenAdminConsole && (
+                    <button
+                      id="navbar-dropdown-admin-btn"
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenAdminConsole();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 text-emerald-700 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Admin Control Center</span>
+                    </button>
+                  )}
                   <button
                     id="navbar-logout-btn"
                     type="button"

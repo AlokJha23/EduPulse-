@@ -13,11 +13,18 @@ import {
   Trash2,
   Image as ImageIcon,
   User as UserIcon,
+  IdCard,
+  Download,
 } from 'lucide-react';
 import { readImageFileAsDataUrl } from '../../utils/imageUpload';
+import { generateAdmitCardPDF, generateStudentIdCardsPDF } from '../../utils/cardPdfExport';
 
 export const StudentProfile: React.FC = () => {
-  const { user, student, changePassword, refreshAuth } = useAuth();
+  const { user, student, changePassword, refreshAuth, hasFeature } = useAuth();
+  const canIdAdmitCards = hasFeature('id_admit_cards');
+  const [admitConfigs, setAdmitConfigs] = useState<any[]>([]);
+  const [admitSchoolBrand, setAdmitSchoolBrand] = useState<any | null>(null);
+  const [admitLoading, setAdmitLoading] = useState(false);
 
   // Password update
   const [currentPassword, setCurrentPassword] = useState('');
@@ -53,6 +60,19 @@ export const StudentProfile: React.FC = () => {
       setProfilePhoto(student?.profile_photo || user?.profile_photo || '');
     }
   }, [student, user]);
+
+  useEffect(() => {
+    if (!canIdAdmitCards) return;
+    setAdmitLoading(true);
+    api.student
+      .getAdmitCard()
+      .then((res) => {
+        setAdmitConfigs(res.admit_configs || []);
+        setAdmitSchoolBrand(res.school || null);
+      })
+      .catch(() => {})
+      .finally(() => setAdmitLoading(false));
+  }, [canIdAdmitCards]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,6 +167,72 @@ export const StudentProfile: React.FC = () => {
           Customize your profile photo, manage contact information, and update your account password.
         </p>
       </div>
+
+      {canIdAdmitCards && student && (
+        <div className="bg-white rounded-2xl border border-indigo-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <IdCard className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Student ID Card & Exam Admit Card</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {admitLoading
+                  ? 'Checking published exam hall tickets...'
+                  : admitConfigs.length > 0
+                  ? `${admitConfigs.length} exam hall ticket(s) published for ${student.class_name}.`
+                  : 'Download your verified Digital Student ID Card PDF anytime.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                generateStudentIdCardsPDF(
+                  [student],
+                  admitSchoolBrand || {
+                    academy_name: student.academy_name || 'Academiq Campus',
+                    academy_code: student.academy_code,
+                    academy_logo: student.academy_logo,
+                  }
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#22194D] text-white text-xs font-bold hover:opacity-95"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download ID Card PDF
+            </button>
+
+            {admitConfigs.map((cfg) => (
+              <button
+                key={cfg.id}
+                type="button"
+                onClick={() =>
+                  generateAdmitCardPDF({
+                    student,
+                    school: admitSchoolBrand || {
+                      academy_name: student.academy_name || 'Academiq Campus',
+                      academy_code: student.academy_code,
+                      academy_logo: student.academy_logo,
+                    },
+                    exam_name: cfg.exam_name,
+                    center_name: cfg.center_name,
+                    reporting_time: cfg.reporting_time,
+                    instructions: cfg.instructions,
+                    schedule: cfg.schedule || [],
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Admit Card: {cfg.exam_name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid md:grid-cols-2 gap-6">
         {/* Profile Card & Photo Customization */}

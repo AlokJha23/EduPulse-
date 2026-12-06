@@ -16,33 +16,59 @@ import {
   Bookmark,
   Eye,
   Building2,
+  ShieldCheck,
 } from 'lucide-react';
 import { NotesViewerModal } from '../Common/NotesViewerModal';
+import { isSuperAdminUser } from '../../utils/rbac';
 
 interface StudentDashboardProps {
   onNavigate: (view: string, detailId?: string) => void;
 }
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }) => {
-  const { student } = useAuth();
+  const { user, student } = useAuth();
+  const isSuperAdmin = isSuperAdminUser(user, null, student);
   const [dashData, setDashData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [viewingMaterial, setViewingMaterial] = useState<StudyMaterial | null>(null);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
+    const token = localStorage.getItem('edupulse_token');
+    if (!token || token === 'null' || token === 'undefined') {
+      if (!silent) setLoading(false);
+      return;
+    }
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.student.getDashboard();
       setDashData(data);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      if (err?.status === 401 || err?.isTransient) return;
+      if (silent) {
+        console.warn('Background student dashboard refresh skipped:', err?.message || err);
+        return;
+      }
+      console.warn('Failed to load student dashboard:', err?.message || err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadData();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadData(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
 
   if (loading) {
@@ -105,6 +131,44 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
           </div>
         </div>
       </div>
+
+      {/* Exclusive Owner Admin Quick Launch (Strictly visible ONLY to super admin email) */}
+      {isSuperAdmin && (
+        <div
+          id="student-dashboard-admin-banner"
+          className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-2xl p-4 sm:p-5 border border-emerald-700/60 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-white">
+                  Admin Control Center
+                </h2>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/30 text-[10px] font-bold text-emerald-200 uppercase">
+                  Owner Only
+                </span>
+              </div>
+              <p className="text-xs text-emerald-100/80 mt-0.5">
+                Inspect registered schools, teachers, students, active/deactive controls, and chatbot conversations.
+              </p>
+            </div>
+          </div>
+
+          <button
+            id="btn-student-dashboard-open-admin-console"
+            type="button"
+            onClick={() => onNavigate('platform-admin')}
+            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Open Admin Control Center</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* 4 Primary Quick Action / Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -75,8 +75,10 @@ export const TEACHER_ALLOWED_VIEWS: readonly string[] = [
   'marks',
   'announcements',
   'reports',
-  'staff',
+  'leave-ptm',
+  'parent-report',
   'school-profile',
+  'staff',
   'profile',
 ];
 
@@ -89,6 +91,8 @@ export const STUDENT_ALLOWED_VIEWS: readonly string[] = [
   'attendance',
   'marks',
   'announcements',
+  'leave-ptm',
+  'parent-report',
   'school-profile',
   'profile',
 ];
@@ -113,11 +117,38 @@ export function hasPermission(rawRole?: string | null, permission?: Permission):
   return permissions.includes(permission);
 }
 
+export const SUPER_ADMIN_EMAIL = 'alokkumar02012@gmail.com';
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return typeof email === 'string' && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
+export function isSuperAdminUser(
+  user?: { email?: string | null } | null,
+  teacher?: { email?: string | null } | null,
+  student?: { email?: string | null } | null,
+  extraEmail?: string | null
+): boolean {
+  return (
+    isSuperAdminEmail(user?.email) ||
+    isSuperAdminEmail(teacher?.email) ||
+    isSuperAdminEmail(student?.email) ||
+    isSuperAdminEmail(extraEmail)
+  );
+}
+
 /**
  * Checks whether a navigation view is allowed for the user's role
  */
-export function isViewAllowedForRole(rawRole?: string | null, view?: string): boolean {
+export function isViewAllowedForRole(
+  rawRole?: string | null,
+  view?: string,
+  ...emails: Array<string | null | undefined>
+): boolean {
   if (!rawRole || !view) return false;
+  if (view === 'platform-admin') {
+    return emails.some((e) => isSuperAdminEmail(e));
+  }
   const role = normalizeRole(rawRole);
   if (role === 'TEACHER') {
     return TEACHER_ALLOWED_VIEWS.includes(view);

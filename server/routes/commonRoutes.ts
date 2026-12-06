@@ -1,78 +1,83 @@
 import { Router, Response } from 'express';
 import { getDB, saveDB } from '../db';
 import { authenticateToken, AuthenticatedRequest } from '../auth';
+import { Doubt, DoubtAttachment, DoubtReply } from '../../src/types';
 
 export const commonRouter = Router();
 
 // Apply auth to common routes
 commonRouter.use(authenticateToken);
 
-// Notifications
-commonRouter.get('/notifications', (req: AuthenticatedRequest, res: Response) => {
-  const db = getDB();
-  const userId = req.user?.userId;
-  const userNotifs = db.notifications.filter((n) => n.user_id === userId);
-  res.json(userNotifs.reverse());
-});
-
-commonRouter.post('/notifications/:id/read', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const db = getDB();
-  const notif = db.notifications.find((n) => n.id === id && n.user_id === req.user?.userId);
-  if (notif) {
-    notif.is_read = true;
-    saveDB();
-  }
-  res.json({ success: true });
-});
-
-commonRouter.post('/notifications/read-all', (req: AuthenticatedRequest, res: Response) => {
-  const db = getDB();
-  db.notifications.forEach((n) => {
-    if (n.user_id === req.user?.userId) {
-      n.is_read = true;
-    }
-  });
-  saveDB();
-  res.json({ success: true });
-});
-
-// File Storage Abstraction Endpoint
-// In development, saves file metadata and supports data URI or simulation
-commonRouter.post('/upload', (req: AuthenticatedRequest, res: Response) => {
-  const { fileName, fileType, fileData, fileSize } = req.body;
-
-  if (!fileName) {
-    res.status(400).json({ error: 'File name is required.' });
-    return;
-  }
-
-  // Storage abstraction: In production this would write to S3/GCS bucket or local disk storage
-  const fileUrl =
-    fileData && fileData.startsWith('data:')
-      ? fileData
-      : `https://storage.academiq.edu/uploads/${Date.now()}_${encodeURIComponent(fileName)}`;
-
-  res.json({
-    url: fileUrl,
-    name: fileName,
-    type: fileType || 'application/pdf',
-    size: fileSize || '1.2 MB',
-    uploaded_at: new Date().toISOString(),
-  });
-});
-
-function normalizeClassVal(val?: string): string {
-  return (val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+function normalizeClassVal(val?: unknown): string {
+  return typeof val === 'string' ? val.trim().toLowerCase().replace(/\s+/g, ' ') : '';
 }
 
-function getAcademyTeacherIdsForTeacher(teacherId?: string): Set<string> {
+function canonicalClassVal(val?: unknown): string {
+  const s = normalizeClassVal(val);
+  if (!s) return '';
+  const match = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+  if (match) return `class ${parseInt(match[1], 10)}`;
+  return s;
+}
+
+function isAllTargetVal(val?: unknown): boolean {
+  const s = normalizeClassVal(val);
+  return (
+    s === '' ||
+    s === 'all' ||
+    s === 'all classes' ||
+    s === 'all_classes' ||
+    s === 'all students' ||
+    s === 'all batches' ||
+    s === 'all students & batches'
+  );
+}
+
+function isAnnouncementVisible(a: any, student: any): boolean {
+  if (!a.target_type || a.target_type === 'all') return true;
+  if (a.target_type === 'class') {
+    const tc = a.target_class || a.target_value;
+    if (!tc || isAllTargetVal(tc)) return true;
+    return canonicalClassVal(tc) === canonicalClassVal(student.class_name);
+  }
+  if (a.target_type === 'batch') {
+    const tb = a.target_batch || a.target_value;
+    if (!tb || isAllTargetVal(tb)) return true;
+    return normalizeClassVal(tb) === normalizeClassVal(student.batch || student.batch_name);
+  }
+  if (a.target_type === 'students' && Array.isArray(a.target_student_ids)) {
+    return a.target_student_ids.includes(student.id);
+  }
+  return true;
+}
+
+function isMaterialVisible(m: any, student: any): boolean {
+  if ((m.visibility === 'specific' || m.visibility === 'selected') && Array.isArray(m.target_student_ids)) {
+    return m.target_student_ids.includes(student.id);
+  }
+  if (m.visibility === 'batch' && m.target_batch) {
+    return normalizeClassVal(m.target_batch) === normalizeClassVal(student.batch || student.batch_name);
+  }
+  if (m.visibility === 'all' || isAllTargetVal(m.class_name)) {
+    return true;
+  }
+  return (
+    canonicalClassVal(m.class_name) === canonicalClassVal(student.class_name) ||
+    (!!m.target_batch && normalizeClassVal(m.target_batch) === normalizeClassVal(student.batch || student.batch_name))
+  );
+}
+
+function getAcademyTeacherIdsForTeacher(teacherId?: string, userId?: string): Set<string> {
   const db = getDB();
   const ids = new Set<string>();
-  if (!teacherId) return ids;
-  ids.add(teacherId);
-  const teacher = db.teachers.find((t) => t.id === teacherId);
-  if (!teacher) return ids;
+  const teacher = db.teachers.find(
+    (t) => (teacherId && t.id === teacherId) || (userId && t.user_id === userId)
+  );
+  if (!teacher) {
+    if (teacherId) ids.add(teacherId);
+    return ids;
+  }
+  ids.add(teacher.id);
   const isPersonal = teacher.active_workspace_mode === 'personal';
   if (isPersonal) return ids;
   const academyId = teacher.academy_id || teacher.id;
@@ -100,6 +105,411 @@ function getAcademyTeacherIdsForStudent(studentTeacherId: string): Set<string> {
   return ids;
 }
 
+function getRequestStudent(req: AuthenticatedRequest) {
+  const db = getDB();
+  return db.students.find(
+    (s) =>
+      s.user_id === req.user?.userId ||
+      (req.user?.studentId && s.student_id === req.user.studentId) ||
+      (req.user?.studentDocId && s.id === req.user.studentDocId)
+  );
+}
+
+function getRequestTeacher(req: AuthenticatedRequest) {
+  const db = getDB();
+  return db.teachers.find(
+    (t) => t.user_id === req.user?.userId || (req.user?.teacherId && t.id === req.user.teacherId)
+  );
+}
+
+function cleanParam(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return undefined;
+  return trimmed;
+}
+
+function normalizeAttachments(raw: unknown): DoubtAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((att) => att && (att.url || att.dataUrl))
+    .map((att) => ({
+      name: String(att.name || 'Attachment'),
+      url: String(att.url || att.dataUrl),
+      type: att.type || 'document',
+      size: att.size ? String(att.size) : undefined,
+    }));
+}
+
+// Notifications
+commonRouter.get('/notifications', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const userId = req.user?.userId;
+  const userNotifs = db.notifications.filter((n) => n.user_id === userId);
+  res.json(userNotifs.slice().reverse());
+});
+
+commonRouter.post('/notifications/:id/read', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const db = getDB();
+  const notif = db.notifications.find((n) => n.id === id && n.user_id === req.user?.userId);
+  if (notif) {
+    notif.is_read = true;
+    saveDB();
+  }
+  res.json({ success: true });
+});
+
+commonRouter.post('/notifications/read-all', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  db.notifications.forEach((n) => {
+    if (n.user_id === req.user?.userId) {
+      n.is_read = true;
+    }
+  });
+  saveDB();
+  res.json({ success: true });
+});
+
+// File Storage Abstraction Endpoint
+commonRouter.post('/upload', (req: AuthenticatedRequest, res: Response) => {
+  const { fileName, fileType, fileData, fileSize } = req.body;
+
+  if (!fileName) {
+    res.status(400).json({ error: 'File name is required.' });
+    return;
+  }
+
+  const fileUrl =
+    fileData && typeof fileData === 'string' && fileData.startsWith('data:')
+      ? fileData
+      : `https://storage.academiq.edu/uploads/${Date.now()}_${encodeURIComponent(fileName)}`;
+
+  res.json({
+    url: fileUrl,
+    name: fileName,
+    type: fileType || 'application/pdf',
+    size: fileSize || '1.2 MB',
+    uploaded_at: new Date().toISOString(),
+  });
+});
+
+// =============================================================================
+// Doubts Hub API (Bi-Directional Student <-> Faculty Q&A, School-Isolated)
+// =============================================================================
+function getScopedDoubtAccess(req: AuthenticatedRequest) {
+  const db = getDB();
+  const role = (req.user?.role || '').toUpperCase();
+
+  if (role === 'TEACHER') {
+    const teacher = getRequestTeacher(req);
+    if (!teacher) return null;
+    const allowedTeacherIds = getAcademyTeacherIdsForTeacher(teacher.id, teacher.user_id);
+    const academyStudentIds = new Set(
+      db.students.filter((s) => allowedTeacherIds.has(s.teacher_id)).map((s) => s.id)
+    );
+    return { role: 'TEACHER' as const, teacher, student: null, allowedTeacherIds, academyStudentIds };
+  }
+
+  const student = getRequestStudent(req);
+  if (!student) return null;
+  const allowedTeacherIds = getAcademyTeacherIdsForStudent(student.teacher_id);
+  const academyStudentIds = new Set(
+    db.students.filter((s) => allowedTeacherIds.has(s.teacher_id)).map((s) => s.id)
+  );
+  academyStudentIds.add(student.id);
+  return { role: 'STUDENT' as const, teacher: null, student, allowedTeacherIds, academyStudentIds };
+}
+
+function doubtBelongsToScope(doubt: Doubt & { teacher_id?: string }, scope: NonNullable<ReturnType<typeof getScopedDoubtAccess>>): boolean {
+  if (scope.academyStudentIds.has(doubt.student_id)) return true;
+  if (doubt.teacher_id && scope.allowedTeacherIds.has(doubt.teacher_id)) return true;
+  return false;
+}
+
+commonRouter.get('/doubts', (req: AuthenticatedRequest, res: Response) => {
+  const scope = getScopedDoubtAccess(req);
+  if (!scope) {
+    res.json([]);
+    return;
+  }
+
+  const db = getDB();
+  const subject = cleanParam(req.query.subject);
+  const status = cleanParam(req.query.status);
+  const studentIdFilter = cleanParam(req.query.student_id);
+
+  let list = (db.doubts || []).filter((d) => doubtBelongsToScope(d as any, scope));
+
+  if (subject && normalizeClassVal(subject) !== 'all' && normalizeClassVal(subject) !== 'all subjects') {
+    const targetSub = normalizeClassVal(subject);
+    list = list.filter((d) => normalizeClassVal(d.subject) === targetSub);
+  }
+
+  if (status && normalizeClassVal(status) !== 'all') {
+    if (status === 'open') {
+      list = list.filter((d) => d.status !== 'resolved');
+    } else {
+      list = list.filter((d) => d.status === status);
+    }
+  }
+
+  if (studentIdFilter) {
+    list = list.filter((d) => d.student_id === studentIdFilter);
+  }
+
+  const enriched = list
+    .map((d) => {
+      const stu = db.students.find((s) => s.id === d.student_id);
+      return {
+        ...d,
+        student_photo: d.student_photo || stu?.profile_photo || '',
+        student_class: d.student_class || stu?.class_name || '',
+        student_section: d.student_section || stu?.section || '',
+        student_roll: d.student_roll || stu?.roll_number || '',
+      };
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  res.json(enriched);
+});
+
+commonRouter.post('/doubts', (req: AuthenticatedRequest, res: Response) => {
+  const scope = getScopedDoubtAccess(req);
+  if (!scope) {
+    res.status(403).json({ error: 'Account profile not found for posting doubts.' });
+    return;
+  }
+
+  const { subject, chapter, topic, title, description, priority, attachments } = req.body;
+  if (!title || !String(title).trim() || !description || !String(description).trim()) {
+    res.status(400).json({ error: 'Please provide both a doubt title and question description.' });
+    return;
+  }
+
+  const db = getDB();
+  const now = new Date().toISOString();
+  const student = scope.student;
+  const teacher = scope.teacher;
+  const user = db.users.find((u) => u.id === req.user?.userId);
+
+  const newDoubt: Doubt & { teacher_id?: string } = {
+    id: `dbt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    student_id: student ? student.id : teacher!.id,
+    teacher_id: student ? student.teacher_id : teacher!.id,
+    student_name: student ? student.name : `${teacher!.name} (Faculty)`,
+    student_roll: student?.roll_number || '',
+    student_class: student?.class_name || 'All Classes',
+    student_section: student?.section || 'A',
+    student_photo: student?.profile_photo || user?.profile_photo || '',
+    subject: (subject && String(subject).trim()) || 'All Subjects',
+    chapter: chapter ? String(chapter).trim() : '',
+    topic: topic ? String(topic).trim() : '',
+    title: String(title).trim(),
+    description: String(description).trim(),
+    attachments: normalizeAttachments(attachments),
+    status: 'open',
+    priority: priority === 'urgent' ? 'urgent' : 'normal',
+    upvotes: 0,
+    upvoted_by: [],
+    replies: [],
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (!Array.isArray(db.doubts)) db.doubts = [];
+  db.doubts.unshift(newDoubt);
+
+  // Notify all faculty in the student's school/academy
+  if (student) {
+    const academyTeachers = db.teachers.filter((t) => scope.allowedTeacherIds.has(t.id));
+    academyTeachers.forEach((tch) => {
+      db.notifications.push({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: tch.user_id,
+        title: `New Student Doubt (${newDoubt.subject})`,
+        message: `${student.name} (${student.class_name}) asked: "${newDoubt.title}"`,
+        type: 'doubt',
+        reference_id: newDoubt.id,
+        is_read: false,
+        created_at: now,
+      });
+    });
+  }
+
+  saveDB();
+  res.status(201).json(newDoubt);
+});
+
+commonRouter.post('/doubts/:id/reply', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const scope = getScopedDoubtAccess(req);
+  if (!scope) {
+    res.status(403).json({ error: 'Account profile not found.' });
+    return;
+  }
+
+  const db = getDB();
+  const doubt = (db.doubts || []).find((d) => d.id === id);
+  if (!doubt || !doubtBelongsToScope(doubt as any, scope)) {
+    res.status(404).json({ error: 'Doubt not found in your school.' });
+    return;
+  }
+
+  const { content, attachments, is_solution } = req.body;
+  const cleanAttachments = normalizeAttachments(attachments);
+  if ((!content || !String(content).trim()) && cleanAttachments.length === 0) {
+    res.status(400).json({ error: 'Reply content or attachment is required.' });
+    return;
+  }
+
+  const user = db.users.find((u) => u.id === req.user?.userId);
+  const now = new Date().toISOString();
+  const isTeacherAuthor = scope.role === 'TEACHER';
+
+  const reply: DoubtReply = {
+    id: `rpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    doubt_id: doubt.id,
+    author_id: req.user?.userId || '',
+    author_name: isTeacherAuthor
+      ? `${scope.teacher!.name} (Faculty)`
+      : scope.student!.name,
+    author_role: isTeacherAuthor ? 'TEACHER' : 'STUDENT',
+    author_photo:
+      (isTeacherAuthor ? scope.teacher?.profile_photo : scope.student?.profile_photo) ||
+      user?.profile_photo ||
+      '',
+    content: String(content || '').trim(),
+    attachments: cleanAttachments,
+    is_solution: isTeacherAuthor ? !!is_solution : false,
+    created_at: now,
+  };
+
+  if (!Array.isArray(doubt.replies)) doubt.replies = [];
+  doubt.replies.push(reply);
+
+  if (isTeacherAuthor && is_solution) {
+    doubt.status = 'resolved';
+  } else if (doubt.status === 'open') {
+    doubt.status = 'in_progress';
+  } else if (!isTeacherAuthor && doubt.status === 'resolved') {
+    doubt.status = 'in_progress';
+  }
+  doubt.updated_at = now;
+
+  // Cross-notify between teacher and student
+  if (isTeacherAuthor) {
+    const targetStudent = db.students.find((s) => s.id === doubt.student_id);
+    if (targetStudent && targetStudent.user_id) {
+      db.notifications.push({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: targetStudent.user_id,
+        title: reply.is_solution ? 'Doubt Solved by Faculty' : 'New Faculty Reply on Doubt',
+        message: `${scope.teacher!.name} replied to "${doubt.title}"`,
+        type: 'doubt',
+        reference_id: doubt.id,
+        is_read: false,
+        created_at: now,
+      });
+    }
+  } else {
+    const academyTeachers = db.teachers.filter((t) => scope.allowedTeacherIds.has(t.id));
+    academyTeachers.forEach((tch) => {
+      db.notifications.push({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: tch.user_id,
+        title: 'Student Follow-up on Doubt',
+        message: `${scope.student!.name} replied on "${doubt.title}"`,
+        type: 'doubt',
+        reference_id: doubt.id,
+        is_read: false,
+        created_at: now,
+      });
+    });
+  }
+
+  saveDB();
+  res.status(201).json(reply);
+});
+
+commonRouter.post('/doubts/:id/upvote', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const scope = getScopedDoubtAccess(req);
+  if (!scope || !req.user?.userId) {
+    res.status(403).json({ error: 'Access denied.' });
+    return;
+  }
+
+  const db = getDB();
+  const doubt = (db.doubts || []).find((d) => d.id === id);
+  if (!doubt || !doubtBelongsToScope(doubt as any, scope)) {
+    res.status(404).json({ error: 'Doubt not found.' });
+    return;
+  }
+
+  if (!Array.isArray(doubt.upvoted_by)) doubt.upvoted_by = [];
+  const userId = req.user.userId;
+  const existingIdx = doubt.upvoted_by.indexOf(userId);
+  let hasUpvoted = false;
+
+  if (existingIdx >= 0) {
+    doubt.upvoted_by.splice(existingIdx, 1);
+    doubt.upvotes = Math.max(0, (doubt.upvotes || 1) - 1);
+    hasUpvoted = false;
+  } else {
+    doubt.upvoted_by.push(userId);
+    doubt.upvotes = (doubt.upvotes || 0) + 1;
+    hasUpvoted = true;
+  }
+
+  saveDB();
+  res.json({ upvotes: doubt.upvotes, hasUpvoted });
+});
+
+commonRouter.patch('/doubts/:id/status', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { status } = req.body;
+  const scope = getScopedDoubtAccess(req);
+  if (!scope || scope.role !== 'TEACHER') {
+    res.status(403).json({ error: 'Only faculty can update doubt resolution status.' });
+    return;
+  }
+
+  if (!['open', 'in_progress', 'resolved'].includes(status)) {
+    res.status(400).json({ error: 'Invalid status value.' });
+    return;
+  }
+
+  const db = getDB();
+  const doubt = (db.doubts || []).find((d) => d.id === id);
+  if (!doubt || !doubtBelongsToScope(doubt as any, scope)) {
+    res.status(404).json({ error: 'Doubt not found.' });
+    return;
+  }
+
+  doubt.status = status;
+  doubt.updated_at = new Date().toISOString();
+
+  if (status === 'resolved') {
+    const targetStudent = db.students.find((s) => s.id === doubt.student_id);
+    if (targetStudent && targetStudent.user_id) {
+      db.notifications.push({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: targetStudent.user_id,
+        title: 'Doubt Marked Resolved',
+        message: `Your doubt "${doubt.title}" was marked resolved by ${scope.teacher!.name}.`,
+        type: 'doubt',
+        reference_id: doubt.id,
+        is_read: false,
+        created_at: new Date().toISOString(),
+      });
+    }
+  }
+
+  saveDB();
+  res.json(doubt);
+});
+
 // Global Search (Fast & Multi-Tenant Isolated)
 commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
   const { q } = req.query;
@@ -114,7 +524,10 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
   const results: Array<{ id: string; title: string; subtitle: string; type: string; url?: string }> = [];
 
   if (role === 'TEACHER') {
-    const allowedIds = getAcademyTeacherIdsForTeacher(req.user?.teacherId);
+    const allowedIds = getAcademyTeacherIdsForTeacher(req.user?.teacherId, req.user?.userId);
+    const academyStudentIds = new Set(
+      db.students.filter((s) => allowedIds.has(s.teacher_id)).map((s) => s.id)
+    );
 
     // Search students
     db.students
@@ -213,32 +626,42 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
           type: 'announcement',
         });
       });
+
+    // Search doubts
+    (db.doubts || [])
+      .filter((d) => academyStudentIds.has(d.student_id) || ((d as any).teacher_id && allowedIds.has((d as any).teacher_id)))
+      .filter(
+        (d) =>
+          d.title.toLowerCase().includes(query) ||
+          d.description.toLowerCase().includes(query) ||
+          (d.subject || '').toLowerCase().includes(query) ||
+          (d.student_name || '').toLowerCase().includes(query)
+      )
+      .slice(0, 8)
+      .forEach((d) => {
+        results.push({
+          id: d.id,
+          title: d.title,
+          subtitle: `Doubt (${d.subject}) • ${d.student_name}`,
+          type: 'doubt',
+        });
+      });
   } else if (role === 'STUDENT') {
-    const student = db.students.find(
-      (s) =>
-        s.user_id === req.user?.userId ||
-        s.student_id === req.user?.studentId ||
-        s.id === req.user?.studentDocId
-    );
+    const student = getRequestStudent(req);
     if (!student) {
       res.json({ results: [] });
       return;
     }
 
     const academyTeachers = getAcademyTeacherIdsForStudent(student.teacher_id);
-    const stuClassNorm = normalizeClassVal(student.class_name);
+    const academyStudentIds = new Set(
+      db.students.filter((s) => academyTeachers.has(s.teacher_id)).map((s) => s.id)
+    );
+    const stuClassNorm = canonicalClassVal(student.class_name);
 
     // Search study materials within student's school & class
     db.materials
-      .filter(
-        (m) =>
-          academyTeachers.has(m.teacher_id) &&
-          (m.visibility === 'all' ||
-            normalizeClassVal(m.class_name) === 'all classes' ||
-            normalizeClassVal(m.class_name) === 'all' ||
-            normalizeClassVal(m.class_name) === stuClassNorm ||
-            (m.target_batch && student.batch && m.target_batch.trim().toLowerCase() === student.batch.trim().toLowerCase()))
-      )
+      .filter((m) => academyTeachers.has(m.teacher_id) && isMaterialVisible(m, student))
       .filter(
         (m) =>
           m.title.toLowerCase().includes(query) ||
@@ -261,8 +684,7 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
       .filter(
         (a) =>
           academyTeachers.has(a.teacher_id) &&
-          (normalizeClassVal(a.class_name) === 'all classes' ||
-            normalizeClassVal(a.class_name) === stuClassNorm)
+          (isAllTargetVal(a.class_name) || canonicalClassVal(a.class_name) === stuClassNorm)
       )
       .filter(
         (a) =>
@@ -285,8 +707,7 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
         (t) =>
           academyTeachers.has(t.teacher_id) &&
           t.is_published &&
-          (normalizeClassVal(t.class_name) === 'all classes' ||
-            normalizeClassVal(t.class_name) === stuClassNorm)
+          (isAllTargetVal(t.class_name) || canonicalClassVal(t.class_name) === stuClassNorm)
       )
       .filter(
         (t) =>
@@ -305,13 +726,7 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
 
     // Search announcements within student's school
     db.announcements
-      .filter(
-        (a) =>
-          academyTeachers.has(a.teacher_id) &&
-          (a.target_type === 'all' ||
-            (a.target_type === 'class' && normalizeClassVal(a.target_class) === stuClassNorm) ||
-            (a.target_type === 'batch' && a.target_batch === student.batch))
-      )
+      .filter((a) => academyTeachers.has(a.teacher_id) && isAnnouncementVisible(a, student))
       .filter(
         (a) =>
           a.title.toLowerCase().includes(query) ||
@@ -324,6 +739,25 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
           title: a.title,
           subtitle: 'Announcement',
           type: 'announcement',
+        });
+      });
+
+    // Search doubts within student's school
+    (db.doubts || [])
+      .filter((d) => academyStudentIds.has(d.student_id))
+      .filter(
+        (d) =>
+          d.title.toLowerCase().includes(query) ||
+          d.description.toLowerCase().includes(query) ||
+          (d.subject || '').toLowerCase().includes(query)
+      )
+      .slice(0, 8)
+      .forEach((d) => {
+        results.push({
+          id: d.id,
+          title: d.title,
+          subtitle: `Doubt • ${d.subject}`,
+          type: 'doubt',
         });
       });
   }

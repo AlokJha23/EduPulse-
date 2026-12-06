@@ -25,7 +25,11 @@ import {
 
 const SUBJECT_LIST = ['All', 'Physics', 'Chemistry', 'Mathematics', 'Biology', 'English', 'Computer Science'];
 
-export const StudentDoubts: React.FC = () => {
+interface StudentDoubtsProps {
+  initialDetailDoubtId?: string;
+}
+
+export const StudentDoubts: React.FC<StudentDoubtsProps> = ({ initialDetailDoubtId }) => {
   const { user, student } = useAuth();
   const [doubts, setDoubts] = useState<Doubt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,6 +40,7 @@ export const StudentDoubts: React.FC = () => {
   // Selected doubt for detail view
   const [activeDoubt, setActiveDoubt] = useState<Doubt | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [replyAttachments, setReplyAttachments] = useState<DoubtAttachment[]>([]);
   const [submittingReply, setSubmittingReply] = useState(false);
 
   // Ask Doubt Modal State
@@ -48,29 +53,50 @@ export const StudentDoubts: React.FC = () => {
   const [newPriority, setNewPriority] = useState<'normal' | 'urgent'>('normal');
   const [attachments, setAttachments] = useState<DoubtAttachment[]>([]);
   const [submittingDoubt, setSubmittingDoubt] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const loadDoubts = async () => {
+  const loadDoubts = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.doubts.getDoubts({
         subject: selectedSubject !== 'All' ? selectedSubject : undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
       });
       setDoubts(data);
-      if (activeDoubt) {
-        const refreshed = data.find((d) => d.id === activeDoubt.id);
-        if (refreshed) setActiveDoubt(refreshed);
-      }
+      setActiveDoubt((prevActive) => {
+        if (!prevActive) return null;
+        return data.find((d) => d.id === prevActive.id) || prevActive;
+      });
     } catch (err) {
       console.error('Error loading doubts:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadDoubts();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadDoubts(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadDoubts(true);
+    }, 12000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, [selectedSubject, statusFilter]);
+
+  useEffect(() => {
+    if (initialDetailDoubtId && doubts.length > 0) {
+      const match = doubts.find((d) => d.id === initialDetailDoubtId);
+      if (match) setActiveDoubt(match);
+    }
+  }, [initialDetailDoubtId, doubts]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -88,7 +114,6 @@ export const StudentDoubts: React.FC = () => {
           {
             name: file.name,
             url: dataUrl,
-            dataUrl,
             type: isImg ? 'image' : isPdf ? 'pdf' : 'document',
             size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
           },
@@ -96,6 +121,32 @@ export const StudentDoubts: React.FC = () => {
       };
       reader.readAsDataURL(file);
     });
+    e.target.value = '';
+  };
+
+  const handleReplyFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    Array.from(files).forEach((file: File) => {
+      const reader = new FileReader();
+      const isImg = file.type.startsWith('image/');
+      const isPdf = file.type === 'application/pdf' || file.name.endsWith('.pdf');
+      reader.onload = (event) => {
+        const dataUrl = event.target?.result as string;
+        setReplyAttachments((prev) => [
+          ...prev,
+          {
+            name: file.name,
+            url: dataUrl,
+            type: isImg ? 'image' : isPdf ? 'pdf' : 'document',
+            size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
   };
 
   const removeAttachment = (index: number) => {
@@ -105,12 +156,13 @@ export const StudentDoubts: React.FC = () => {
   const handleAskDoubtSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newDescription.trim()) {
-      alert('Please fill in both title and doubt question description.');
+      setStatusBanner({ type: 'error', text: 'Please fill in both title and doubt question description.' });
       return;
     }
 
     try {
       setSubmittingDoubt(true);
+      setStatusBanner(null);
       const created = await api.doubts.createDoubt({
         subject: newSubject,
         chapter: newChapter,
@@ -129,10 +181,11 @@ export const StudentDoubts: React.FC = () => {
       setNewDescription('');
       setAttachments([]);
       setNewPriority('normal');
-      await loadDoubts();
+      setStatusBanner({ type: 'success', text: 'Your question has been sent to your school faculty!' });
+      await loadDoubts(true);
       setActiveDoubt(created);
     } catch (err: any) {
-      alert(err.message || 'Failed to submit doubt');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to submit doubt' });
     } finally {
       setSubmittingDoubt(false);
     }
@@ -140,17 +193,20 @@ export const StudentDoubts: React.FC = () => {
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeDoubt || !replyText.trim()) return;
+    if (!activeDoubt || (!replyText.trim() && replyAttachments.length === 0)) return;
 
     try {
       setSubmittingReply(true);
       await api.doubts.replyDoubt(activeDoubt.id, {
-        content: replyText,
+        content: replyText.trim() || 'Attached file',
+        attachments: replyAttachments,
       });
       setReplyText('');
-      await loadDoubts();
+      setReplyAttachments([]);
+      setStatusBanner({ type: 'success', text: 'Follow-up message sent to faculty.' });
+      await loadDoubts(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to post reply');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to post reply' });
     } finally {
       setSubmittingReply(false);
     }
@@ -160,7 +216,7 @@ export const StudentDoubts: React.FC = () => {
     e.stopPropagation();
     try {
       await api.doubts.toggleUpvote(doubtId);
-      await loadDoubts();
+      await loadDoubts(true);
     } catch (err) {
       console.error(err);
     }
@@ -201,6 +257,21 @@ export const StudentDoubts: React.FC = () => {
           <span>Ask a New Doubt</span>
         </button>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Subject Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -351,7 +422,7 @@ export const StudentDoubts: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <div className="w-5 h-5 rounded-full bg-slate-200 overflow-hidden shrink-0 flex items-center justify-center text-[10px] font-bold text-slate-700">
                           {doubt.student_photo ? (
-                            <img src={doubt.student_photo} alt="" className="w-full h-full object-cover" />
+                            <img src={doubt.student_photo} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                           ) : (
                             doubt.student_name.charAt(0)
                           )}
@@ -454,6 +525,7 @@ export const StudentDoubts: React.FC = () => {
                           {att.url && (
                             <a
                               href={att.url}
+                              download={att.name}
                               target="_blank"
                               rel="noreferrer"
                               className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg shrink-0"
@@ -472,6 +544,7 @@ export const StudentDoubts: React.FC = () => {
                         <img
                           src={imgAtt.url}
                           alt="Doubt snap"
+                          referrerPolicy="no-referrer"
                           className="w-full h-auto max-h-60 object-contain bg-slate-900/5"
                         />
                       </div>
@@ -538,6 +611,7 @@ export const StudentDoubts: React.FC = () => {
                             <a
                               key={rIdx}
                               href={rAtt.url}
+                              download={rAtt.name}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs text-indigo-600 font-medium hover:bg-indigo-50"
@@ -555,22 +629,56 @@ export const StudentDoubts: React.FC = () => {
             </div>
 
             {/* Bottom: Post Reply Bar */}
-            <form onSubmit={handleSendReply} className="p-3.5 border-t border-slate-200 bg-slate-50 flex items-center gap-2 shrink-0">
-              <input
-                type="text"
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                placeholder="Write a follow-up or add clarification..."
-                className="flex-1 px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <button
-                type="submit"
-                disabled={submittingReply || !replyText.trim()}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send</span>
-              </button>
+            <form onSubmit={handleSendReply} className="p-3.5 border-t border-slate-200 bg-slate-50 space-y-2 shrink-0">
+              {replyAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {replyAttachments.map((att, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-800"
+                    >
+                      <span className="truncate max-w-[140px]">{att.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-indigo-500 hover:text-red-600"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <label
+                  className="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 cursor-pointer shrink-0"
+                  title="Attach photo or PDF"
+                >
+                  <Paperclip className="w-4 h-4" />
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    onChange={handleReplyFileUpload}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="Write a follow-up or add clarification..."
+                  className="flex-1 px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={submittingReply || (!replyText.trim() && replyAttachments.length === 0)}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send</span>
+                </button>
+              </div>
             </form>
           </div>
         )}

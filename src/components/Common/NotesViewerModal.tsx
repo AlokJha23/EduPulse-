@@ -55,11 +55,13 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
     }
   };
 
-  const allImages: string[] = [
-    ...(material.preview_images || []),
-    ...(material.attachments?.filter((a) => a.type === 'image').map((a) => a.url) || []),
-    ...(material.material_type === 'image' && material.file_url ? [material.file_url] : []),
-  ];
+  const allImages: string[] = Array.from(
+    new Set([
+      ...(material.preview_images || []),
+      ...(material.attachments?.filter((a) => a.type === 'image').map((a) => a.url) || []),
+      ...(material.material_type === 'image' && material.file_url ? [material.file_url] : []),
+    ].filter(Boolean))
+  );
 
   return (
     <div
@@ -165,7 +167,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
                     onClick={() => setSelectedPreviewImage(imgUrl)}
                     className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-100 h-40 cursor-pointer"
                   >
-                    <img src={imgUrl} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                    <img src={imgUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                     <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                       <span className="px-3 py-1.5 bg-white/90 rounded-lg text-xs font-semibold text-slate-800 flex items-center gap-1">
                         <ZoomIn className="w-3.5 h-3.5" />
@@ -299,7 +301,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
           onClick={() => setSelectedPreviewImage(null)}
         >
           <div className="max-w-4xl max-h-[90vh] relative">
-            <img src={selectedPreviewImage} alt="" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
+            <img src={selectedPreviewImage} alt="" referrerPolicy="no-referrer" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
             <button
               type="button"
               onClick={() => setSelectedPreviewImage(null)}

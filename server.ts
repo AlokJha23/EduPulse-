@@ -7,6 +7,8 @@ import { authRouter } from './server/routes/authRoutes';
 import { teacherRouter } from './server/routes/teacherRoutes';
 import { studentRouter } from './server/routes/studentRoutes';
 import { commonRouter } from './server/routes/commonRoutes';
+import { chatbotRouter } from './server/routes/chatbotRoutes';
+import { superAdminRouter } from './server/routes/superAdminRoutes';
 
 dotenv.config();
 
@@ -30,8 +32,8 @@ async function startServer() {
   }
 
   // Middleware
-  app.use(express.json({ limit: '20mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -42,13 +44,21 @@ async function startServer() {
     });
   });
 
-  // Google Search Console HTML verification file
+  // Google Search Console HTML verification files
+  app.get('/google70976acfe481bbda.html', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('text/html; charset=utf-8').send('google-site-verification: google70976acfe481bbda.html');
+  });
+
   app.get('/googleac5181451dced2dc.html', (_req, res) => {
-    res.type('text/html').send('google-site-verification: googleac5181451dced2dc.html');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('text/html; charset=utf-8').send('google-site-verification: googleac5181451dced2dc.html');
   });
 
   // API Routes
   app.use('/api/auth', authRouter);
+  app.use('/api/chatbot', chatbotRouter);
+  app.use('/api/super-admin', superAdminRouter);
   app.use('/api/teacher', teacherRouter);
   app.use('/api/student', studentRouter);
   app.use('/api', commonRouter);
@@ -61,6 +71,12 @@ async function startServer() {
   // Global API error handler ensuring JSON responses
   app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error('Unhandled API Error:', err);
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      res.status(413).json({
+        error: 'Uploaded file is too large (max 50MB). Please upload smaller files or compress photos/PDFs.',
+      });
+      return;
+    }
     res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
   });
 

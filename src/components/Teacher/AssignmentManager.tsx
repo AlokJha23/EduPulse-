@@ -14,6 +14,7 @@ import {
   X,
   MessageSquare,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 
 interface AssignmentManagerProps {
@@ -44,21 +45,35 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
   const [dueDate, setDueDate] = useState('2026-03-05');
   const [maxMarks, setMaxMarks] = useState(25);
   const [submitting, setSubmitting] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const loadAssignments = async () => {
+  const loadAssignments = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.teacher.getAssignments();
-      setAssignments(data);
+      setAssignments(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAssignments();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadAssignments(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadAssignments(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {
@@ -70,6 +85,7 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setStatusBanner(null);
     try {
       await api.teacher.createAssignment({
         title,
@@ -85,9 +101,13 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
       setTitle('');
       setChapter('');
       setInstructions('');
-      loadAssignments();
+      setStatusBanner({
+        type: 'success',
+        text: `Assignment published and delivered to ${className || 'students'}.`,
+      });
+      loadAssignments(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to create assignment');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to create assignment' });
     } finally {
       setSubmitting(false);
     }
@@ -98,7 +118,7 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
       const data = await api.teacher.getAssignmentSubmissions(assignmentId);
       setSelectedSubmissionsData(data);
     } catch (err: any) {
-      alert(err.message || 'Failed to load submissions');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to load submissions' });
     }
   };
 
@@ -131,8 +151,9 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
       }));
 
       setGradingSubmission(null);
+      setStatusBanner({ type: 'success', text: 'Evaluation saved and sent to student.' });
     } catch (err: any) {
-      alert(err.message || 'Failed to submit grade');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to submit grade' });
     } finally {
       setSubmittingGrade(false);
     }
@@ -162,6 +183,21 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
           <span>New Assignment</span>
         </button>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Assignment List */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -275,9 +311,23 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
                             </td>
                             <td className="py-3 px-3">
                               {hasSubmitted ? (
-                                <p className="text-slate-700 line-clamp-1">
-                                  {sub.content_text || sub.file_name || 'Attached document'}
-                                </p>
+                                <div className="space-y-1">
+                                  <p className="text-slate-700 line-clamp-1">
+                                    {sub.content_text || sub.file_name || 'Attached document'}
+                                  </p>
+                                  {sub.file_url && (
+                                    <a
+                                      href={sub.file_url}
+                                      download={sub.file_name || 'homework_attachment'}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>{sub.file_name || 'Download file'}</span>
+                                    </a>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="text-slate-400 italic">Not submitted yet</span>
                               )}
@@ -341,11 +391,23 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
             </div>
 
             <form onSubmit={handleSubmitGrade} className="p-6 space-y-4">
-              <div className="p-3 bg-slate-50 rounded-lg text-xs space-y-1">
-                <span className="font-bold text-slate-700">Submitted Response:</span>
-                <p className="text-slate-600 italic">
+              <div className="p-3 bg-slate-50 rounded-lg text-xs space-y-2">
+                <span className="font-bold text-slate-700 block">Submitted Response:</span>
+                <p className="text-slate-600 italic whitespace-pre-wrap">
                   "{gradingSubmission.content_text || 'Document file submitted.'}"
                 </p>
+                {gradingSubmission.file_url && (
+                  <a
+                    href={gradingSubmission.file_url}
+                    download={gradingSubmission.file_name || 'homework_submission'}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{gradingSubmission.file_name || 'Download Attachment'}</span>
+                  </a>
+                )}
               </div>
 
               <div>

@@ -6,6 +6,8 @@ import {
   verifyPassword,
   authenticateToken,
   AuthenticatedRequest,
+  isSuperAdminEmail,
+  getAcademyEnabledFeatures,
 } from '../auth';
 import {
   User,
@@ -176,6 +178,18 @@ authRouter.post('/teacher/login', (req, res) => {
     return;
   }
 
+  const teacherAcademyId = teacher.academy_id || teacher.id;
+  if (
+    !isSuperAdminEmail(user.email) &&
+    Array.isArray(db.suspended_academies) &&
+    db.suspended_academies.includes(teacherAcademyId)
+  ) {
+    res.status(403).json({
+      error: 'This institution account has been deactivated. Please contact platform administration.',
+    });
+    return;
+  }
+
   const isPasswordValid = verifyPassword(password, user.password_hash);
   if (!isPasswordValid) {
     res.status(401).json({ error: 'Incorrect password.' });
@@ -193,12 +207,14 @@ authRouter.post('/teacher/login', (req, res) => {
   const { password_hash, ...safeUser } = user;
 
   const hydratedTeacher = hydrateTeacherWithBranding(db, teacher);
+  const enabledFeatures = getAcademyEnabledFeatures(hydratedTeacher.academy_id || hydratedTeacher.id);
 
   res.json({
     token,
     user: safeUser,
     teacher: hydratedTeacher,
     must_change_password: !!user.must_change_password,
+    enabled_features: enabledFeatures,
     message: 'Teacher authenticated successfully',
   });
 });
@@ -429,6 +445,7 @@ authRouter.post('/teacher/signup', (req, res) => {
     user: safeUser,
     teacher: newTeacher,
     must_change_password: false,
+    enabled_features: getAcademyEnabledFeatures(newTeacher.academy_id || newTeacher.id),
     message: 'Teacher account created successfully.',
   });
 });
@@ -467,6 +484,20 @@ authRouter.post('/student/login', (req, res) => {
   if (!student.is_active || !user.is_active) {
     res.status(403).json({
       error: 'Your student account is currently deactivated by your teacher. Please contact your instructor.',
+    });
+    return;
+  }
+
+  const studentOwnerTeacher = db.teachers.find(
+    (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+  );
+  const studentAcademyId = studentOwnerTeacher?.academy_id || student.teacher_id;
+  if (
+    Array.isArray(db.suspended_academies) &&
+    db.suspended_academies.includes(studentAcademyId)
+  ) {
+    res.status(403).json({
+      error: 'Your institution account is currently deactivated. Please contact your school administrator.',
     });
     return;
   }
@@ -511,6 +542,7 @@ authRouter.post('/student/login', (req, res) => {
     user: safeUser,
     student: studentWithSchool,
     must_change_password: !!user.must_change_password,
+    enabled_features: getAcademyEnabledFeatures(studentAcademyId),
     message: 'Student authenticated successfully',
   });
 });
@@ -591,6 +623,13 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
     return;
   }
 
+  const reqEmail = req.user?.email ? req.user.email.trim().toLowerCase() : '';
+  if (reqEmail && (!user.email || (isSuperAdminEmail(reqEmail) && !isSuperAdminEmail(user.email)))) {
+    user.email = reqEmail;
+    user.updated_at = new Date().toISOString();
+    saveDB();
+  }
+
   const { password_hash, ...safeUser } = user;
 
   let teacher: TeacherProfile | undefined;
@@ -652,11 +691,22 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
     (n) => n.user_id === user?.id && !n.is_read
   ).length;
 
+  let resolvedAcademyId: string | undefined;
+  if (teacher) {
+    resolvedAcademyId = teacher.academy_id || teacher.id;
+  } else if (student) {
+    const ownerTeacher = db.teachers.find(
+      (t) => t.id === student?.teacher_id || t.academy_id === student?.teacher_id
+    );
+    resolvedAcademyId = ownerTeacher?.academy_id || student.teacher_id;
+  }
+
   res.json({
     user: safeUser,
     teacher,
     student,
     must_change_password: !!user.must_change_password,
     unreadNotifications,
+    enabled_features: getAcademyEnabledFeatures(resolvedAcademyId),
   });
 });

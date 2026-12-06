@@ -9,7 +9,11 @@ import { NotificationDrawer } from './components/Common/NotificationDrawer';
 import { GlobalSearchModal } from './components/Common/GlobalSearchModal';
 import { NetworkStatusIndicator } from './components/Common/NetworkStatusIndicator';
 import { SchoolProfileSection } from './components/Common/SchoolProfileSection';
-import { isViewAllowedForRole } from './utils/rbac';
+import { SupportChatWidget } from './components/Common/SupportChatWidget';
+import { LeaveAndPtmPanel } from './components/Common/LeaveAndPtmPanel';
+import { ParentReportHub } from './components/Common/ParentReportHub';
+import { PlatformAdminConsole } from './components/Admin/PlatformAdminConsole';
+import { isViewAllowedForRole, isSuperAdminUser } from './utils/rbac';
 
 // Teacher Views
 import { TeacherDashboard } from './components/Teacher/TeacherDashboard';
@@ -38,7 +42,7 @@ import { StudentAnnouncements } from './components/Student/StudentAnnouncements'
 import { StudentProfile } from './components/Student/StudentProfile';
 
 const AppContent: React.FC = () => {
-  const { user, teacher, student, role, isLoading, mustChangePassword, setMustChangePassword } = useAuth();
+  const { user, teacher, student, role, isLoading, mustChangePassword, setMustChangePassword, hasFeature } = useAuth();
   const [currentView, setCurrentView] = useState<string>('dashboard');
   const [initialDetailId, setInitialDetailId] = useState<string | undefined>(undefined);
 
@@ -46,10 +50,19 @@ const AppContent: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
+  const isFeatureAllowedForView = (view: string) => {
+    if (view === 'leave-ptm') return hasFeature('leave_ptm');
+    if (view === 'parent-report') return hasFeature('parent_weekly_report');
+    return true;
+  };
+
   const handleNavigate = (view: string, detailId?: string) => {
-    // RBAC Security Check: Ensure view is authorized for the current user's role
+    // RBAC & Per-School Feature Security Check
     const effectiveRole = role || user?.role;
-    if (!isViewAllowedForRole(effectiveRole, view)) {
+    if (
+      !isViewAllowedForRole(effectiveRole, view, user?.email, teacher?.email, student?.email) ||
+      !isFeatureAllowedForView(view)
+    ) {
       console.warn(`[RBAC] Access denied: Role "${effectiveRole}" cannot access view "${view}". Falling back to dashboard.`);
       setCurrentView('dashboard');
       setInitialDetailId(undefined);
@@ -60,15 +73,18 @@ const AppContent: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Keep view in sync with role changes
+  // Keep view in sync with role & feature allocation changes
   useEffect(() => {
     if (user) {
       const effectiveRole = role || user.role;
-      if (!isViewAllowedForRole(effectiveRole, currentView)) {
+      if (
+        !isViewAllowedForRole(effectiveRole, currentView, user.email, teacher?.email, student?.email) ||
+        !isFeatureAllowedForView(currentView)
+      ) {
         setCurrentView('dashboard');
       }
     }
-  }, [user, role, currentView]);
+  }, [user, teacher, student, role, currentView, hasFeature]);
 
   // Dynamically reflect the institution/school name in browser tab title
   useEffect(() => {
@@ -135,7 +151,12 @@ const AppContent: React.FC = () => {
   }
 
   if (!user) {
-    return <LoginView />;
+    return (
+      <>
+        <LoginView />
+        <SupportChatWidget />
+      </>
+    );
   }
 
   const isTeacher =
@@ -162,6 +183,7 @@ const AppContent: React.FC = () => {
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenSchoolProfile={() => handleNavigate('school-profile')}
+        onOpenAdminConsole={() => handleNavigate('platform-admin')}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         isSidebarOpen={isSidebarOpen}
         activeView={currentView}
@@ -191,7 +213,9 @@ const AppContent: React.FC = () => {
               {currentView === 'notes' && (
                 <NotesManager initialDetailMaterialId={initialDetailId} />
               )}
-              {currentView === 'doubts' && <TeacherDoubts />}
+              {currentView === 'doubts' && (
+                <TeacherDoubts initialDetailDoubtId={initialDetailId} />
+              )}
               {currentView === 'assignments' && (
                 <AssignmentManager initialDetailAssignmentId={initialDetailId} />
               )}
@@ -200,10 +224,19 @@ const AppContent: React.FC = () => {
               {currentView === 'announcements' && (
                 <AnnouncementManager initialDetailAnnouncementId={initialDetailId} />
               )}
+              {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
+                <LeaveAndPtmPanel mode="teacher" />
+              )}
+              {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
+                <ParentReportHub mode="teacher" />
+              )}
               {currentView === 'reports' && <ReportsManager />}
               {currentView === 'school-profile' && <SchoolProfileSection mode="teacher" />}
               {currentView === 'staff' && <FacultyCollaboration />}
               {currentView === 'profile' && <TeacherProfileSettings />}
+              {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
+                <PlatformAdminConsole />
+              )}
             </>
           )}
 
@@ -213,7 +246,9 @@ const AppContent: React.FC = () => {
               {currentView === 'notes' && (
                 <StudentNotesLibrary initialDetailMaterialId={initialDetailId} />
               )}
-              {currentView === 'doubts' && <StudentDoubts />}
+              {currentView === 'doubts' && (
+                <StudentDoubts initialDetailDoubtId={initialDetailId} />
+              )}
               {currentView === 'assignments' && (
                 <StudentAssignments initialDetailAssignmentId={initialDetailId} />
               )}
@@ -225,8 +260,17 @@ const AppContent: React.FC = () => {
               {currentView === 'announcements' && (
                 <StudentAnnouncements initialDetailAnnouncementId={initialDetailId} />
               )}
+              {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
+                <LeaveAndPtmPanel mode="student" />
+              )}
+              {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
+                <ParentReportHub mode="student" />
+              )}
               {currentView === 'school-profile' && <SchoolProfileSection mode="student" />}
               {currentView === 'profile' && <StudentProfile />}
+              {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
+                <PlatformAdminConsole />
+              )}
             </>
           )}
         </main>
@@ -261,6 +305,8 @@ const AppContent: React.FC = () => {
       )}
       {/* Subtle Online/Offline Status Indicator */}
       <NetworkStatusIndicator />
+      {/* Built-in Native Support & Academic Assistant */}
+      <SupportChatWidget />
     </div>
   );
 };

@@ -26,20 +26,33 @@ export const StudentNotesLibrary: React.FC<StudentNotesLibraryProps> = ({
   // In-app Reader Modal
   const [activeMaterial, setActiveMaterial] = useState<StudyMaterial | null>(null);
 
-  const loadMaterials = async () => {
+  const loadMaterials = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.student.getMaterials();
       setMaterials(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadMaterials();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadMaterials(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadMaterials(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {

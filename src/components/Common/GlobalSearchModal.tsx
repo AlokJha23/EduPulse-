@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../services/api';
-import { Search, X, Users, BookOpen, FileCheck2, Megaphone, ArrowRight, HelpCircle } from 'lucide-react';
+import { Search, X, Users, BookOpen, FileCheck2, Megaphone, ArrowRight, HelpCircle, MessageSquare } from 'lucide-react';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -78,6 +78,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       onNavigate('tests', item.id);
     } else if (item.type === 'announcement') {
       onNavigate('announcements', item.id);
+    } else if (item.type === 'doubt') {
+      onNavigate('doubts', item.id);
     }
     onClose();
   };
@@ -94,6 +96,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         return <HelpCircle className="w-4 h-4 text-purple-500" />;
       case 'announcement':
         return <Megaphone className="w-4 h-4 text-rose-500" />;
+      case 'doubt':
+        return <MessageSquare className="w-4 h-4 text-indigo-600" />;
       default:
         return <Search className="w-4 h-4 text-slate-400" />;
     }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import { NotificationItem } from '../../types';
-import { Bell, Check, X, BookOpen, FileCheck2, HelpCircle, Megaphone, Award } from 'lucide-react';
+import { Bell, Check, X, BookOpen, FileCheck2, HelpCircle, Megaphone, Award, MessageSquare } from 'lucide-react';
 
 interface NotificationDrawerProps {
   isOpen?: boolean;
@@ -43,12 +43,14 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       setNotifications((prev) =>
         prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
       );
+      window.dispatchEvent(new Event('academiq:notifications-updated'));
       if (item && onNavigate) {
         if (item.type === 'material') onNavigate('notes', item.reference_id);
         else if (item.type === 'assignment') onNavigate('assignments', item.reference_id);
         else if (item.type === 'test') onNavigate('tests', item.reference_id);
         else if (item.type === 'marks') onNavigate('marks');
         else if (item.type === 'announcement') onNavigate('announcements', item.reference_id);
+        else if (item.type === 'doubt') onNavigate('doubts', item.reference_id);
         onClose();
       }
     } catch (err) {
@@ -60,6 +62,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     try {
       await api.markAllNotificationsRead();
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      window.dispatchEvent(new Event('academiq:notifications-updated'));
     } catch (err) {
       console.error(err);
     }
@@ -77,6 +80,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         return <Award className="w-4 h-4 text-emerald-500" />;
       case 'announcement':
         return <Megaphone className="w-4 h-4 text-rose-500" />;
+      case 'doubt':
+        return <MessageSquare className="w-4 h-4 text-indigo-600" />;
       default:
         return <Bell className="w-4 h-4 text-indigo-500" />;
     }

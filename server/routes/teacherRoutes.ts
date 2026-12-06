@@ -1,6 +1,14 @@
 import { Router, Response } from 'express';
+import nodemailer from 'nodemailer';
+import { GoogleGenAI, Type } from '@google/genai';
 import { getDB, saveDB } from '../db';
-import { authenticateToken, requireTeacher, AuthenticatedRequest, hashPassword } from '../auth';
+import {
+  authenticateToken,
+  requireTeacher,
+  requireAcademyFeature,
+  AuthenticatedRequest,
+  hashPassword,
+} from '../auth';
 import {
   TeacherProfile,
   StudentProfile,
@@ -17,6 +25,10 @@ import {
   FacultyMemo,
   SchoolProfileDetails,
   StudentVisibleSchoolField,
+  QuestionBankItem,
+  LeaveRequest,
+  PtmSchedule,
+  AdmitCardConfig,
 } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
@@ -42,9 +54,25 @@ function normalizeSection(val: unknown): string {
   return normalizeStr(val).replace(/^section\s+/i, '');
 }
 
+function canonicalClass(val: unknown): string {
+  const s = normalizeStr(val);
+  if (!s) return '';
+  const match = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+  if (match) return `class ${parseInt(match[1], 10)}`;
+  return s;
+}
+
 function isAllClasses(val: unknown): boolean {
   const n = normalizeStr(val);
-  return n === '' || n === 'all' || n === 'all classes' || n === 'all_classes';
+  return (
+    n === '' ||
+    n === 'all' ||
+    n === 'all classes' ||
+    n === 'all_classes' ||
+    n === 'all students' ||
+    n === 'all batches' ||
+    n === 'all students & batches'
+  );
 }
 
 function isAllSections(val: unknown): boolean {
@@ -54,7 +82,7 @@ function isAllSections(val: unknown): boolean {
 
 function isClassMatch(a: unknown, b: unknown): boolean {
   if (isAllClasses(a)) return true;
-  return normalizeStr(a) === normalizeStr(b);
+  return canonicalClass(a) === canonicalClass(b);
 }
 
 // Helper to get teacher profile and ensure academy metadata
@@ -967,8 +995,8 @@ teacherRouter.post('/materials', (req: AuthenticatedRequest, res: Response) => {
     allow_download,
   } = req.body;
 
-  if (!title || !subject || !class_name) {
-    res.status(400).json({ error: 'Title, subject, and class are required.' });
+  if (!title || !subject) {
+    res.status(400).json({ error: 'Title and subject are required.' });
     return;
   }
 
@@ -977,8 +1005,19 @@ teacherRouter.post('/materials', (req: AuthenticatedRequest, res: Response) => {
   if (!teacher) return;
   const ws = getTeacherWorkspace(teacher);
 
-  const resolvedUrl = file_url || external_url || undefined;
-  const cleanClassName = class_name.trim();
+  const normalizedAttachments = Array.isArray(attachments)
+    ? attachments
+        .filter((att: any) => att && (att.url || att.dataUrl))
+        .map((att: any) => ({
+          name: String(att.name || 'Attachment'),
+          url: String(att.url || att.dataUrl),
+          type: att.type || 'document',
+          size: att.size ? String(att.size) : undefined,
+        }))
+    : [];
+
+  const resolvedUrl = file_url || external_url || normalizedAttachments[0]?.url || undefined;
+  const cleanClassName = (class_name && String(class_name).trim()) || 'All Classes';
   const resolvedVisibility = isAllClasses(cleanClassName)
     ? 'all'
     : (visibility || 'class');
@@ -998,9 +1037,9 @@ teacherRouter.post('/materials', (req: AuthenticatedRequest, res: Response) => {
     file_url: resolvedUrl,
     file_name: file_name || (title ? `${title.replace(/\s+/g, '_')}.pdf` : undefined),
     file_size: file_size || '1.5 MB',
-    external_url: external_url || resolvedUrl,
+    external_url: external_url || (resolvedUrl && !String(resolvedUrl).startsWith('data:') ? resolvedUrl : undefined),
     preview_images: Array.isArray(preview_images) ? preview_images : [],
-    attachments: Array.isArray(attachments) ? attachments : [],
+    attachments: normalizedAttachments,
     content_text: content_text || undefined,
     visibility: resolvedVisibility,
     target_batch: target_batch || undefined,
@@ -1111,7 +1150,7 @@ teacherRouter.post('/assignments', (req: AuthenticatedRequest, res: Response) =>
   }
 
   const db = getDB();
-  const teacher = getTeacherProfile(req);
+  const teacher = getTeacherProfile(req, res);
   if (!teacher) return;
   const ws = getTeacherWorkspace(teacher);
 
@@ -1305,7 +1344,7 @@ teacherRouter.post('/tests', (req: AuthenticatedRequest, res: Response) => {
   }
 
   const db = getDB();
-  const teacher = getTeacherProfile(req);
+  const teacher = getTeacherProfile(req, res);
   if (!teacher) return;
   const ws = getTeacherWorkspace(teacher);
 
@@ -1555,9 +1594,51 @@ teacherRouter.post('/announcements', (req: AuthenticatedRequest, res: Response) 
   }
 
   const db = getDB();
-  const teacher = getTeacherProfile(req);
+  const teacher = getTeacherProfile(req, res);
   if (!teacher) return;
   const ws = getTeacherWorkspace(teacher);
+
+  const rawTargetType = cleanParam(target_type) || 'all';
+  const rawTargetClass = cleanParam(target_class);
+  const rawTargetBatch = cleanParam(target_batch);
+  const rawTargetValue = cleanParam(target_value);
+
+  let resolvedTargetType = rawTargetType;
+  let resolvedTargetClass = rawTargetClass;
+  let resolvedTargetBatch = rawTargetBatch;
+  let resolvedTargetValue = rawTargetValue;
+
+  if (
+    resolvedTargetType === 'all' ||
+    (resolvedTargetType === 'class' && isAllClasses(resolvedTargetClass || resolvedTargetValue))
+  ) {
+    resolvedTargetType = 'all';
+    resolvedTargetClass = undefined;
+    resolvedTargetValue = 'All Students';
+  } else if (resolvedTargetType === 'class') {
+    resolvedTargetClass = resolvedTargetClass || resolvedTargetValue;
+    resolvedTargetValue = resolvedTargetClass;
+  } else if (resolvedTargetType === 'batch') {
+    if (isAllClasses(resolvedTargetBatch || resolvedTargetValue)) {
+      resolvedTargetType = 'all';
+      resolvedTargetBatch = undefined;
+      resolvedTargetValue = 'All Students';
+    } else {
+      resolvedTargetBatch = resolvedTargetBatch || resolvedTargetValue;
+      resolvedTargetValue = resolvedTargetBatch;
+    }
+  }
+
+  const normalizedAttachments = Array.isArray(attachments)
+    ? attachments
+        .filter((att: any) => att && (att.url || att.dataUrl))
+        .map((att: any) => ({
+          name: String(att.name || 'Attachment'),
+          url: String(att.url || att.dataUrl),
+          type: att.type || 'document',
+          size: att.size ? String(att.size) : undefined,
+        }))
+    : [];
 
   const newAnn: Announcement = {
     id: `ann-${Date.now()}`,
@@ -1566,13 +1647,13 @@ teacherRouter.post('/announcements', (req: AuthenticatedRequest, res: Response) 
     title: title.trim(),
     message: message.trim(),
     priority: priority || 'normal',
-    target_type: target_type || 'all',
-    target_value: target_value || undefined,
-    target_class: target_class || undefined,
-    target_batch: target_batch || undefined,
+    target_type: resolvedTargetType,
+    target_value: resolvedTargetValue || 'All Students',
+    target_class: resolvedTargetClass,
+    target_batch: resolvedTargetBatch,
     video_url: video_url || undefined,
     video_title: video_title || undefined,
-    attachments: Array.isArray(attachments) ? attachments : [],
+    attachments: normalizedAttachments,
     created_at: new Date().toISOString(),
   };
 
@@ -1580,11 +1661,12 @@ teacherRouter.post('/announcements', (req: AuthenticatedRequest, res: Response) 
 
   // Broadcast notification to relevant students
   let recipients = db.students.filter((s) => ws.matchesWorkspace(s.teacher_id) && s.is_active);
-  if (target_type === 'class' && target_class) {
-    recipients = recipients.filter((s) => s.class_name === target_class);
-  }
-  if (target_type === 'batch' && target_batch) {
-    recipients = recipients.filter((s) => s.batch === target_batch);
+  if (resolvedTargetType === 'class' && resolvedTargetClass) {
+    recipients = recipients.filter((s) => isClassMatch(resolvedTargetClass, s.class_name));
+  } else if (resolvedTargetType === 'batch' && resolvedTargetBatch) {
+    recipients = recipients.filter(
+      (s) => normalizeStr(s.batch || s.batch_name) === normalizeStr(resolvedTargetBatch)
+    );
   }
 
   recipients.forEach((st) => {
@@ -1592,7 +1674,7 @@ teacherRouter.post('/announcements', (req: AuthenticatedRequest, res: Response) 
       id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
       user_id: st.user_id,
       title: `Announcement: ${newAnn.title}`,
-      message: newAnn.message.substring(0, 100) + '...',
+      message: newAnn.message.length > 100 ? `${newAnn.message.substring(0, 100)}...` : newAnn.message,
       type: 'announcement',
       reference_id: newAnn.id,
       is_read: false,
@@ -2424,4 +2506,1013 @@ teacherRouter.put('/school-profile', (req: AuthenticatedRequest, res: Response) 
     message: 'School / Tuition Profile updated and synced across faculty and student views.',
   });
 });
+
+// ==========================================
+// 14. Admin-Allocated Optional School Modules (Strictly Feature-Gated)
+// ==========================================
+
+// 14A. Bulk CSV Student Import (`bulk_csv_import`)
+teacherRouter.post(
+  '/students/bulk-import',
+  requireAcademyFeature('bulk_csv_import'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { rows } = req.body || {};
+    if (!Array.isArray(rows) || rows.length === 0) {
+      res.status(400).json({ error: 'Please provide an array of student rows to import.' });
+      return;
+    }
+    if (rows.length > 200) {
+      res.status(400).json({ error: 'Maximum 200 students can be imported in a single batch.' });
+      return;
+    }
+
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const created: Array<{ student: StudentProfile; credentials: any }> = [];
+    const skipped: Array<{ row: number; name?: string; reason: string }> = [];
+    const year = new Date().getFullYear();
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+    rows.forEach((rawRow: any, idx: number) => {
+      const rowNum = idx + 1;
+      const name = String(rawRow?.name || '').trim();
+      const roll_number = String(rawRow?.roll_number || '').trim();
+      const class_name = String(rawRow?.class_name || '').trim();
+      const section = String(rawRow?.section || 'A')
+        .trim()
+        .replace(/^Section\s+/i, '') || 'A';
+      const parent_name = String(rawRow?.parent_name || 'Guardian').trim();
+      const parent_phone = String(rawRow?.parent_phone || '').trim();
+
+      if (!name || !roll_number || !class_name) {
+        skipped.push({
+          row: rowNum,
+          name: name || undefined,
+          reason: 'Missing required field (name, roll_number, or class_name).',
+        });
+        return;
+      }
+
+      const duplicateInClass = db.students.find(
+        (s) =>
+          ws.matchesWorkspace(s.teacher_id) &&
+          normalizeStr(s.class_name) === normalizeStr(class_name) &&
+          normalizeSection(s.section) === normalizeSection(section) &&
+          normalizeStr(s.roll_number) === normalizeStr(roll_number)
+      );
+      if (duplicateInClass) {
+        skipped.push({
+          row: rowNum,
+          name,
+          reason: `Roll #${roll_number} already exists in ${class_name} (${section}).`,
+        });
+        return;
+      }
+
+      const nextNumber = db.students.length + 101 + created.length;
+      const autoStudentId = `STU-${year}-${String(nextNumber).padStart(5, '0')}`;
+      const studentEmail =
+        rawRow?.email && String(rawRow.email).trim()
+          ? String(rawRow.email).trim().toLowerCase()
+          : `${autoStudentId.toLowerCase()}@student.academiq.edu`;
+
+      if (db.users.some((u) => u.email.toLowerCase() === studentEmail)) {
+        skipped.push({
+          row: rowNum,
+          name,
+          reason: `Email ${studentEmail} is already registered.`,
+        });
+        return;
+      }
+
+      let tempPassword = '';
+      for (let c = 0; c < 6; c++) {
+        tempPassword += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+
+      const now = new Date().toISOString();
+      const userId = `user-stu-${Date.now()}-${idx}`;
+      const studentDocId = `stu-prof-${Date.now()}-${idx}`;
+      const batchVal = String(rawRow?.batch_name || rawRow?.batch || '').trim() || undefined;
+      const phoneVal = String(rawRow?.phone || '').trim();
+
+      const newUser: User = {
+        id: userId,
+        role: 'STUDENT',
+        name,
+        email: studentEmail,
+        phone: phoneVal,
+        password_hash: hashPassword(tempPassword),
+        profile_photo: '',
+        must_change_password: true,
+        is_active: true,
+        created_at: now,
+        updated_at: now,
+      };
+
+      const newStudent: StudentProfile = {
+        id: studentDocId,
+        user_id: userId,
+        teacher_id: ws.effectiveTeacherId,
+        student_id: autoStudentId,
+        roll_number,
+        name,
+        email: studentEmail,
+        phone: phoneVal,
+        class_name,
+        section,
+        batch: batchVal,
+        batch_name: batchVal,
+        parent_name,
+        parent_phone,
+        dob: rawRow?.dob ? String(rawRow.dob).trim() : undefined,
+        address: rawRow?.address ? String(rawRow.address).trim() : undefined,
+        academy_name: ws.academyName,
+        academy_code: ws.academyCode,
+        academy_logo: ws.academyLogo,
+        is_active: true,
+        created_at: now,
+      };
+
+      db.users.push(newUser);
+      db.students.push(newStudent);
+      created.push({
+        student: newStudent,
+        credentials: {
+          student_id: autoStudentId,
+          temporary_password: tempPassword,
+          name,
+          roll_number,
+          class_name,
+          section,
+          email: studentEmail,
+        },
+      });
+    });
+
+    if (created.length > 0) {
+      saveDB();
+      sendAdminDataUpdate(
+        'BULK_STUDENTS_IMPORTED',
+        `${ws.academyName}: Imported ${created.length} student(s) via CSV`,
+        { created_count: created.length, skipped_count: skipped.length }
+      ).catch(() => {});
+    }
+
+    res.status(201).json({
+      created,
+      skipped,
+      message: `Imported ${created.length} student(s)${skipped.length ? `, skipped ${skipped.length}` : ''}.`,
+    });
+  }
+);
+
+// 14B. Printable Exam Admit Card Configuration (`id_admit_cards`)
+teacherRouter.get(
+  '/admit-cards/config',
+  requireAcademyFeature('id_admit_cards'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const configs = (db.admit_card_configs || []).filter((c) => c.academy_id === ws.academyId);
+    res.json(configs.reverse());
+  }
+);
+
+teacherRouter.post(
+  '/admit-cards/config',
+  requireAcademyFeature('id_admit_cards'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { exam_name, class_name, center_name, reporting_time, instructions, schedule } = req.body || {};
+    if (!exam_name || !String(exam_name).trim() || !class_name || !String(class_name).trim()) {
+      res.status(400).json({ error: 'Exam name and target class are required.' });
+      return;
+    }
+
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    if (!Array.isArray(db.admit_card_configs)) {
+      db.admit_card_configs = [];
+    }
+
+    const cleanSchedule = Array.isArray(schedule)
+      ? schedule
+          .filter((row: any) => row && row.subject && String(row.subject).trim())
+          .map((row: any) => ({
+            subject: String(row.subject).trim(),
+            date: String(row.date || '').trim(),
+            time: String(row.time || '').trim(),
+          }))
+      : [];
+
+    const existing = db.admit_card_configs.find(
+      (c) =>
+        c.academy_id === ws.academyId &&
+        canonicalClass(c.class_name) === canonicalClass(class_name) &&
+        normalizeStr(c.exam_name) === normalizeStr(exam_name)
+    );
+
+    const now = new Date().toISOString();
+    let savedConfig: AdmitCardConfig;
+    if (existing) {
+      existing.center_name = center_name ? String(center_name).trim() : existing.center_name;
+      existing.reporting_time = reporting_time ? String(reporting_time).trim() : existing.reporting_time;
+      existing.instructions = instructions !== undefined ? String(instructions).trim() : existing.instructions;
+      existing.schedule = cleanSchedule;
+      existing.updated_at = now;
+      savedConfig = existing;
+    } else {
+      savedConfig = {
+        id: `admit-${Date.now()}`,
+        academy_id: ws.academyId,
+        exam_name: String(exam_name).trim(),
+        class_name: String(class_name).trim(),
+        center_name: center_name ? String(center_name).trim() : ws.academyName,
+        reporting_time: reporting_time ? String(reporting_time).trim() : '09:00 AM',
+        instructions: instructions ? String(instructions).trim() : '',
+        schedule: cleanSchedule,
+        created_by: teacher.name,
+        updated_at: now,
+      };
+      db.admit_card_configs.push(savedConfig);
+    }
+
+    const targetStudents = db.students.filter(
+      (s) =>
+        ws.matchesWorkspace(s.teacher_id) &&
+        s.is_active &&
+        isClassMatch(savedConfig.class_name, s.class_name)
+    );
+    targetStudents.forEach((st, idx) => {
+      if (st.user_id) {
+        db.notifications.unshift({
+          id: `notif-adm-${Date.now()}-${idx}`,
+          user_id: st.user_id,
+          title: 'Exam Admit Card Available',
+          message: `Hall ticket for ${savedConfig.exam_name} (${savedConfig.class_name}) is ready in My Profile.`,
+          type: 'announcement',
+          is_read: false,
+          created_at: now,
+        });
+      }
+    });
+
+    saveDB();
+    res.status(201).json(savedConfig);
+  }
+);
+
+// 14C. Question Bank & AI Test Generator (`ai_question_bank`)
+teacherRouter.get(
+  '/question-bank',
+  requireAcademyFeature('ai_question_bank'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const subject = cleanParam(req.query.subject);
+    const chapter = cleanParam(req.query.chapter);
+    const difficulty = cleanParam(req.query.difficulty);
+    const className = cleanParam(req.query.class_name);
+    const search = cleanParam(req.query.search);
+
+    let items = (db.question_bank || []).filter((q) => q.academy_id === ws.academyId);
+    if (subject && normalizeStr(subject) !== 'all') {
+      items = items.filter((q) => normalizeStr(q.subject) === normalizeStr(subject));
+    }
+    if (chapter) {
+      items = items.filter((q) => normalizeStr(q.chapter).includes(normalizeStr(chapter)));
+    }
+    if (difficulty && normalizeStr(difficulty) !== 'all') {
+      items = items.filter((q) => normalizeStr(q.difficulty) === normalizeStr(difficulty));
+    }
+    if (className && !isAllClasses(className)) {
+      items = items.filter((q) => isClassMatch(q.class_name, className));
+    }
+    if (search) {
+      const s = search.toLowerCase();
+      items = items.filter(
+        (q) =>
+          q.question_text.toLowerCase().includes(s) ||
+          (q.chapter || '').toLowerCase().includes(s) ||
+          (q.subject || '').toLowerCase().includes(s)
+      );
+    }
+
+    res.json([...items].reverse());
+  }
+);
+
+teacherRouter.post(
+  '/question-bank',
+  requireAcademyFeature('ai_question_bank'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [req.body];
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'At least one question is required.' });
+      return;
+    }
+
+    if (!Array.isArray(db.question_bank)) {
+      db.question_bank = [];
+    }
+
+    const now = new Date().toISOString();
+    const added: QuestionBankItem[] = [];
+
+    rawItems.forEach((raw: any, idx: number) => {
+      if (!raw?.question_text || !raw?.option_a || !raw?.option_b) return;
+      const correctOpt = String(raw.correct_option || 'A').trim().toUpperCase();
+      const item: QuestionBankItem = {
+        id: `qb-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        academy_id: ws.academyId,
+        teacher_id: teacher.id,
+        subject: String(raw.subject || 'General').trim(),
+        chapter: String(raw.chapter || 'General Chapter').trim(),
+        class_name: String(raw.class_name || 'All Classes').trim(),
+        difficulty: raw.difficulty === 'easy' || raw.difficulty === 'hard' ? raw.difficulty : 'medium',
+        question_text: String(raw.question_text).trim(),
+        option_a: String(raw.option_a).trim(),
+        option_b: String(raw.option_b).trim(),
+        option_c: String(raw.option_c || 'None of these').trim(),
+        option_d: String(raw.option_d || 'All of these').trim(),
+        correct_option: ['A', 'B', 'C', 'D'].includes(correctOpt) ? (correctOpt as 'A' | 'B' | 'C' | 'D') : 'A',
+        positive_marks: Number(raw.positive_marks) || 4,
+        negative_marks: raw.negative_marks !== undefined ? Number(raw.negative_marks) : 1,
+        explanation: raw.explanation ? String(raw.explanation).trim() : '',
+        created_by_name: teacher.name,
+        created_at: now,
+      };
+      db.question_bank.push(item);
+      added.push(item);
+    });
+
+    if (added.length === 0) {
+      res.status(400).json({ error: 'Valid question_text, option_a, and option_b are required.' });
+      return;
+    }
+
+    saveDB();
+    res.status(201).json({ added, count: added.length });
+  }
+);
+
+teacherRouter.delete(
+  '/question-bank/:id',
+  requireAcademyFeature('ai_question_bank'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const idx = (db.question_bank || []).findIndex((q) => q.id === id && q.academy_id === ws.academyId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Question bank item not found.' });
+      return;
+    }
+
+    db.question_bank.splice(idx, 1);
+    saveDB();
+    res.json({ success: true });
+  }
+);
+
+teacherRouter.post(
+  '/tests/ai-generate',
+  requireAcademyFeature('ai_question_bank'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { topic, subject, class_name, difficulty, count, positive_marks, negative_marks, save_to_bank } =
+      req.body || {};
+
+    if (!topic || !String(topic).trim() || !subject || !String(subject).trim()) {
+      res.status(400).json({ error: 'Topic and subject are required to generate questions.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini AI API key is not configured on the server. Please ask the administrator to configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const safeCount = Math.min(Math.max(Number(count) || 5, 1), 15);
+    const safeDiff = difficulty === 'easy' || difficulty === 'hard' ? difficulty : 'medium';
+    const posMarks = Number(positive_marks) || 4;
+    const negMarks = negative_marks !== undefined ? Number(negative_marks) : 1;
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const prompt = [
+        `Generate ${safeCount} high-quality single-choice MCQ questions for ${class_name || 'Class 10'} students.`,
+        `Subject: ${String(subject).trim()}`,
+        `Topic / Chapter: ${String(topic).trim()}`,
+        `Difficulty Level: ${safeDiff}`,
+        'Ensure each question has 4 distinct, unambiguous options (A, B, C, D), exactly one correct_option ("A" | "B" | "C" | "D"), and a concise step-by-step explanation.',
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    question_text: { type: Type.STRING },
+                    option_a: { type: Type.STRING },
+                    option_b: { type: Type.STRING },
+                    option_c: { type: Type.STRING },
+                    option_d: { type: Type.STRING },
+                    correct_option: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                    section: { type: Type.STRING },
+                  },
+                  required: [
+                    'question_text',
+                    'option_a',
+                    'option_b',
+                    'option_c',
+                    'option_d',
+                    'correct_option',
+                    'explanation',
+                  ],
+                },
+              },
+            },
+            required: ['questions'],
+          },
+        },
+      });
+
+      const rawText = (response?.text || '').trim();
+      const parsed = JSON.parse(rawText || '{}');
+      const generatedList = Array.isArray(parsed?.questions) ? parsed.questions : [];
+      if (generatedList.length === 0) {
+        res.status(502).json({ error: 'AI returned no valid questions. Please retry with a clearer topic.' });
+        return;
+      }
+
+      const normalizedQuestions = generatedList.slice(0, safeCount).map((q: any) => {
+        const opt = String(q.correct_option || 'A').trim().toUpperCase();
+        return {
+          section: String(q.section || subject).trim(),
+          question_type: 'mcq' as const,
+          question_text: String(q.question_text || '').trim(),
+          option_a: String(q.option_a || '').trim(),
+          option_b: String(q.option_b || '').trim(),
+          option_c: String(q.option_c || '').trim(),
+          option_d: String(q.option_d || '').trim(),
+          correct_option: ['A', 'B', 'C', 'D'].includes(opt) ? opt : 'A',
+          marks: posMarks,
+          positive_marks: posMarks,
+          negative_marks: negMarks,
+          explanation: String(q.explanation || '').trim(),
+        };
+      });
+
+      let savedToBankCount = 0;
+      if (save_to_bank) {
+        const db = getDB();
+        if (!Array.isArray(db.question_bank)) {
+          db.question_bank = [];
+        }
+        const now = new Date().toISOString();
+        normalizedQuestions.forEach((q: any, idx: number) => {
+          db.question_bank.push({
+            id: `qb-ai-${Date.now()}-${idx}`,
+            academy_id: ws.academyId,
+            teacher_id: teacher.id,
+            subject: String(subject).trim(),
+            chapter: String(topic).trim(),
+            class_name: String(class_name || 'All Classes').trim(),
+            difficulty: safeDiff,
+            question_text: q.question_text,
+            option_a: q.option_a,
+            option_b: q.option_b,
+            option_c: q.option_c,
+            option_d: q.option_d,
+            correct_option: q.correct_option,
+            positive_marks: posMarks,
+            negative_marks: negMarks,
+            explanation: q.explanation,
+            created_by_name: `${teacher.name} (AI Assisted)`,
+            created_at: now,
+          });
+          savedToBankCount++;
+        });
+        saveDB();
+      }
+
+      res.json({
+        questions: normalizedQuestions,
+        saved_to_bank_count: savedToBankCount,
+      });
+    } catch (err: any) {
+      console.error('AI question generation failed:', err);
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 502;
+      res.status(status).json({
+        error: err?.message || 'Unable to generate questions with AI right now. Please verify server Gemini configuration and retry.',
+      });
+    }
+  }
+);
+
+// 14D. Student Leave & PTM Management (`leave_ptm`)
+teacherRouter.get(
+  '/leaves',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const leaves = (db.leave_requests || [])
+      .filter((l) => l.academy_id === ws.academyId)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    res.json(leaves);
+  }
+);
+
+teacherRouter.patch(
+  '/leaves/:id',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const { status, teacher_remarks } = req.body || {};
+    if (status !== 'approved' && status !== 'rejected') {
+      res.status(400).json({ error: 'Status must be "approved" or "rejected".' });
+      return;
+    }
+
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const leave = (db.leave_requests || []).find((l) => l.id === id && l.academy_id === ws.academyId);
+    if (!leave) {
+      res.status(404).json({ error: 'Leave application not found.' });
+      return;
+    }
+
+    leave.status = status;
+    leave.teacher_remarks = teacher_remarks ? String(teacher_remarks).trim() : '';
+    leave.reviewed_by = teacher.name;
+    leave.reviewed_at = new Date().toISOString();
+
+    const student = db.students.find((s) => s.id === leave.student_id);
+    if (student?.user_id) {
+      db.notifications.unshift({
+        id: `notif-lv-${Date.now()}`,
+        user_id: student.user_id,
+        title: `Leave Application ${status === 'approved' ? 'Approved' : 'Rejected'}`,
+        message: `Your leave (${leave.from_date} to ${leave.to_date}) was ${status} by ${teacher.name}.${
+          leave.teacher_remarks ? ` Note: ${leave.teacher_remarks}` : ''
+        }`,
+        type: 'announcement',
+        is_read: false,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    saveDB();
+    res.json({ success: true, leave });
+  }
+);
+
+teacherRouter.get(
+  '/ptm',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const list = (db.ptm_schedules || [])
+      .filter((p) => p.academy_id === ws.academyId)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    res.json(list);
+  }
+);
+
+teacherRouter.post(
+  '/ptm',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { title, meeting_date, time_slot, mode, meeting_link, location, class_name, target_student_id, notes } =
+      req.body || {};
+
+    if (!title || !String(title).trim() || !meeting_date || !time_slot) {
+      res.status(400).json({ error: 'PTM title, date, and time slot are required.' });
+      return;
+    }
+
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    if (!Array.isArray(db.ptm_schedules)) {
+      db.ptm_schedules = [];
+    }
+
+    const targetStudent = target_student_id
+      ? db.students.find((s) => s.id === target_student_id && ws.matchesWorkspace(s.teacher_id))
+      : undefined;
+
+    const ptm: PtmSchedule = {
+      id: `ptm-${Date.now()}`,
+      academy_id: ws.academyId,
+      teacher_id: teacher.id,
+      teacher_name: teacher.name,
+      title: String(title).trim(),
+      meeting_date: String(meeting_date).trim(),
+      time_slot: String(time_slot).trim(),
+      mode: mode === 'online' ? 'online' : 'offline',
+      meeting_link: meeting_link ? String(meeting_link).trim() : undefined,
+      location: location ? String(location).trim() : undefined,
+      class_name: class_name ? String(class_name).trim() : undefined,
+      target_student_id: targetStudent?.id,
+      target_student_name: targetStudent?.name,
+      notes: notes ? String(notes).trim() : undefined,
+      created_at: new Date().toISOString(),
+    };
+
+    db.ptm_schedules.push(ptm);
+
+    const recipients = db.students.filter((s) => {
+      if (!ws.matchesWorkspace(s.teacher_id) || !s.is_active) return false;
+      if (ptm.target_student_id) return s.id === ptm.target_student_id;
+      if (ptm.class_name && !isAllClasses(ptm.class_name)) return isClassMatch(ptm.class_name, s.class_name);
+      return true;
+    });
+
+    const now = new Date().toISOString();
+    recipients.forEach((st, idx) => {
+      if (st.user_id) {
+        db.notifications.unshift({
+          id: `notif-ptm-${Date.now()}-${idx}`,
+          user_id: st.user_id,
+          title: 'Parent-Teacher Meeting Scheduled',
+          message: `${ptm.title} on ${ptm.meeting_date} (${ptm.time_slot}) • ${ptm.mode.toUpperCase()}`,
+          type: 'announcement',
+          is_read: false,
+          created_at: now,
+        });
+      }
+    });
+
+    saveDB();
+    res.status(201).json(ptm);
+  }
+);
+
+teacherRouter.delete(
+  '/ptm/:id',
+  requireAcademyFeature('leave_ptm'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const idx = (db.ptm_schedules || []).findIndex((p) => p.id === id && p.academy_id === ws.academyId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'PTM schedule not found.' });
+      return;
+    }
+
+    db.ptm_schedules.splice(idx, 1);
+    saveDB();
+    res.json({ success: true });
+  }
+);
+
+// Helper to build Parent Weekly Summary metrics for one student
+function buildStudentWeeklySummary(student: StudentProfile, ws: ReturnType<typeof getTeacherWorkspace>) {
+  const db = getDB();
+  const nowMs = Date.now();
+  const sevenDaysAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+
+  const allAtt = db.attendance.filter((a) => a.student_id === student.id);
+  const presentTotal = allAtt.filter((a) => a.status === 'present').length;
+  const attendancePct = allAtt.length > 0 ? Math.round((presentTotal / allAtt.length) * 100) : 0;
+
+  const weeklyAtt = allAtt.filter((a) => new Date(a.date).getTime() >= sevenDaysAgoMs);
+  const weeklyPresent = weeklyAtt.filter((a) => a.status === 'present').length;
+
+  const classAssignments = db.assignments.filter(
+    (a) => ws.matchesWorkspace(a.teacher_id) && isClassMatch(a.class_name, student.class_name)
+  );
+  const submissions = db.assignment_submissions.filter((s) => s.student_id === student.id);
+
+  const studentMarks = db.marks
+    .filter((m) => m.student_id === student.id)
+    .sort((a, b) => new Date(b.exam_date).getTime() - new Date(a.exam_date).getTime());
+  const avgMarksPct =
+    studentMarks.length > 0
+      ? Math.round(studentMarks.reduce((acc, m) => acc + (m.percentage || 0), 0) / studentMarks.length)
+      : 0;
+
+  const testResults = db.test_results
+    .filter((r) => r.student_id === student.id)
+    .sort(
+      (a, b) =>
+        new Date(b.attempted_at || b.completed_at || 0).getTime() -
+        new Date(a.attempted_at || a.completed_at || 0).getTime()
+    );
+  const cbtAvgPct =
+    testResults.length > 0
+      ? Math.round(testResults.reduce((acc, r) => acc + (r.percentage || 0), 0) / testResults.length)
+      : 0;
+
+  // Compute rank on latest attempted test dynamically across classmates
+  let latestRank: number | null = null;
+  if (testResults[0]) {
+    const testId = testResults[0].test_id;
+    const classmatesResults = db.test_results
+      .filter((r) => r.test_id === testId)
+      .sort((a, b) => (b.marks_obtained ?? b.score_obtained ?? 0) - (a.marks_obtained ?? a.score_obtained ?? 0));
+    const idx = classmatesResults.findIndex((r) => r.student_id === student.id);
+    latestRank = idx >= 0 ? idx + 1 : testResults[0].rank || 1;
+  }
+
+  return {
+    student_id: student.student_id,
+    student_doc_id: student.id,
+    student_name: student.name,
+    roll_number: student.roll_number,
+    class_name: student.class_name,
+    section: student.section,
+    parent_name: student.parent_name || 'Guardian',
+    parent_phone: student.parent_phone || '',
+    student_email: student.email || '',
+    attendance_percentage: attendancePct,
+    weekly_present: weeklyPresent,
+    weekly_total: weeklyAtt.length,
+    assignments_completed: submissions.length,
+    assignments_total: classAssignments.length,
+    avg_marks_percentage: avgMarksPct,
+    cbt_avg_percentage: cbtAvgPct,
+    latest_rank: latestRank,
+    recent_marks: studentMarks.slice(0, 5).map((m) => ({
+      subject: m.subject,
+      exam_name: m.exam_name,
+      obtained: m.obtained_marks ?? m.marks_obtained ?? 0,
+      max: m.max_marks,
+      percentage: m.percentage,
+      grade: m.grade,
+    })),
+    recent_tests: testResults.slice(0, 5).map((r) => ({
+      test_id: r.test_id,
+      title: r.test_title || 'CBT Test',
+      score: r.marks_obtained ?? r.score_obtained ?? 0,
+      max: r.max_marks ?? r.total_marks ?? 100,
+      percentage: r.percentage,
+      rank: r.rank,
+    })),
+  };
+}
+
+// 14E. Parent View & Weekly Summary Dispatch (`parent_weekly_report`)
+teacherRouter.get(
+  '/parent-reports',
+  requireAcademyFeature('parent_weekly_report'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+    const className = cleanParam(req.query.class_name);
+
+    const students = db.students.filter(
+      (s) =>
+        ws.matchesWorkspace(s.teacher_id) &&
+        s.is_active &&
+        (!className || isAllClasses(className) || isClassMatch(className, s.class_name))
+    );
+
+    const reports = students.map((s) => buildStudentWeeklySummary(s, ws));
+    res.json({
+      reports,
+      school: {
+        academy_name: ws.academyName,
+        academy_logo: ws.academyLogo,
+        academy_code: ws.academyCode,
+      },
+    });
+  }
+);
+
+teacherRouter.post(
+  '/parent-reports/:studentId/send-email',
+  requireAcademyFeature('parent_weekly_report'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { studentId } = req.params;
+    const { parent_email, custom_note } = req.body || {};
+
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const student = db.students.find(
+      (s) => (s.id === studentId || s.student_id === studentId) && ws.matchesWorkspace(s.teacher_id)
+    );
+    if (!student) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const summary = buildStudentWeeklySummary(student, ws);
+    const recipient =
+      (parent_email && String(parent_email).trim()) || student.email || '';
+
+    const subject = `[${ws.academyName}] Weekly Progress Report: ${summary.student_name} (${summary.class_name})`;
+    const summaryText = [
+      `${ws.academyName} — Weekly Student Progress Report`,
+      `Student: ${summary.student_name} (${summary.student_id}, Roll #${summary.roll_number})`,
+      `Class: ${summary.class_name} - Sec ${summary.section}`,
+      `Parent/Guardian: ${summary.parent_name}`,
+      '',
+      `• Overall Attendance: ${summary.attendance_percentage}% (Last 7 days: ${summary.weekly_present}/${summary.weekly_total})`,
+      `• Homework Completed: ${summary.assignments_completed} / ${summary.assignments_total}`,
+      `• Average Academic Marks: ${summary.avg_marks_percentage}%`,
+      `• CBT Test Average: ${summary.cbt_avg_percentage}%${summary.latest_rank ? ` (Latest Class Rank: #${summary.latest_rank})` : ''}`,
+      custom_note ? `\nTeacher Note: ${String(custom_note).trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const host = process.env.SMTP_HOST;
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASS;
+    const port = parseInt(process.env.SMTP_PORT || '587', 10);
+
+    if (!host || !user || !pass || !recipient || !recipient.includes('@')) {
+      res.json({
+        status: 'preview_only',
+        reason: !recipient || !recipient.includes('@')
+          ? 'No valid parent/student email address entered.'
+          : 'SMTP email server is not configured in environment. Download the PDF or copy the summary text to share via WhatsApp/Email.',
+        recipient,
+        subject,
+        summary_text: summaryText,
+      });
+      return;
+    }
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        auth: { user, pass },
+      });
+      await transporter.sendMail({
+        from: `"${ws.academyName}" <${user}>`,
+        to: recipient,
+        subject,
+        text: summaryText,
+      });
+      res.json({
+        status: 'sent',
+        recipient,
+        subject,
+        summary_text: summaryText,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Failed to dispatch email via SMTP server.',
+      });
+    }
+  }
+);
+
+// 14F. CBT Test Rank, Leaderboard & Weak-Topic Analysis (`cbt_rank_analytics`)
+teacherRouter.get(
+  '/tests/:id/analytics',
+  requireAcademyFeature('cbt_rank_analytics'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const db = getDB();
+    const teacher = getTeacherProfile(req, res);
+    if (!teacher) return;
+    const ws = getTeacherWorkspace(teacher);
+
+    const test = db.tests.find((t) => t.id === id && ws.matchesWorkspace(t.teacher_id));
+    if (!test) {
+      res.status(404).json({ error: 'Test not found.' });
+      return;
+    }
+
+    const questions = db.test_questions.filter((q) => q.test_id === id);
+    const results = db.test_results.filter((r) => r.test_id === id);
+
+    const ranked = [...results]
+      .sort((a, b) => {
+        const diff = (b.marks_obtained ?? b.score_obtained ?? 0) - (a.marks_obtained ?? a.score_obtained ?? 0);
+        if (diff !== 0) return diff;
+        return (b.accuracy || 0) - (a.accuracy || 0);
+      })
+      .map((r, index, arr) => ({
+        rank: index + 1,
+        percentile: arr.length > 1 ? Math.round(((arr.length - (index + 1)) / (arr.length - 1)) * 100) : 100,
+        student_id: r.student_id,
+        student_name: r.student_name,
+        student_roll: r.student_roll || '—',
+        marks_obtained: r.marks_obtained ?? r.score_obtained ?? 0,
+        max_marks: r.max_marks ?? r.total_marks ?? 100,
+        percentage: r.percentage,
+        accuracy: r.accuracy ?? 0,
+        correct_count: r.correct_count ?? 0,
+        incorrect_count: r.incorrect_count ?? 0,
+        grade: r.grade,
+        completed_at: r.completed_at || r.attempted_at,
+      }));
+
+    const topperScore = ranked[0]?.marks_obtained ?? 0;
+    const topperPercentage = ranked[0]?.percentage ?? 0;
+    const avgPercentage =
+      ranked.length > 0 ? Math.round(ranked.reduce((acc, r) => acc + r.percentage, 0) / ranked.length) : 0;
+    const passCount = ranked.filter((r) => r.percentage >= 40).length;
+
+    // Topic / Section-level class accuracy
+    const sectionMap = new Map<string, { section: string; correct: number; total_attempts: number }>();
+    questions.forEach((q, idx) => {
+      const sec = q.section || test.subject || 'General';
+      if (!sectionMap.has(sec)) {
+        sectionMap.set(sec, { section: sec, correct: 0, total_attempts: 0 });
+      }
+      const bucket = sectionMap.get(sec)!;
+      results.forEach((r) => {
+        bucket.total_attempts += 1;
+        const ans = (r.student_answers?.[q.id] || r.student_answers?.[String(idx)] || '').toUpperCase();
+        if (ans && ans === (q.correct_option || '').toUpperCase()) {
+          bucket.correct += 1;
+        }
+      });
+    });
+
+    const sectionAnalytics = Array.from(sectionMap.values())
+      .map((item) => ({
+        section: item.section,
+        accuracy_percentage:
+          item.total_attempts > 0 ? Math.round((item.correct / item.total_attempts) * 100) : 0,
+        correct_responses: item.correct,
+        total_responses: item.total_attempts,
+      }))
+      .sort((a, b) => a.accuracy_percentage - b.accuracy_percentage);
+
+    res.json({
+      test,
+      participants: ranked.length,
+      topper_score: topperScore,
+      topper_percentage: topperPercentage,
+      average_percentage: avgPercentage,
+      pass_rate: ranked.length > 0 ? Math.round((passCount / ranked.length) * 100) : 0,
+      leaderboard: ranked,
+      section_analytics: sectionAnalytics,
+    });
+  }
+);
+
 

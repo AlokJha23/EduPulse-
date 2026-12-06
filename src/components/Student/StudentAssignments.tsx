@@ -12,6 +12,7 @@ import {
   X,
   MessageSquare,
   Send,
+  Paperclip,
 } from 'lucide-react';
 
 interface StudentAssignmentsProps {
@@ -30,28 +31,50 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
   );
   const [contentText, setContentText] = useState('');
   const [fileName, setFileName] = useState('');
+  const [fileUrl, setFileUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Graded / Feedback Review Modal
   const [viewingFeedbackAssignment, setViewingFeedbackAssignment] = useState<Assignment | null>(
     null
   );
 
-  const loadAssignments = async () => {
+  const loadAssignments = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.student.getAssignments();
-      setAssignments(data);
+      setAssignments(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAssignments();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadAssignments(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadAssignments(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
+
+  const openSubmitModal = (assignment: Assignment) => {
+    setActiveSubmittingAssignment(assignment);
+    setContentText(assignment.my_submission?.content_text || '');
+    setFileName(assignment.my_submission?.file_name || '');
+    setFileUrl(assignment.my_submission?.file_url || '');
+  };
 
   useEffect(() => {
     if (initialDetailAssignmentId && assignments.length > 0) {
@@ -60,29 +83,49 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
         if (match.my_submission?.status === 'graded') {
           setViewingFeedbackAssignment(match);
         } else {
-          setActiveSubmittingAssignment(match);
+          openSubmitModal(match);
         }
       }
     }
   }, [initialDetailAssignmentId, assignments]);
+
+  const handleHomeworkFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setStatusBanner({ type: 'error', text: `${file.name} exceeds 20 MB limit.` });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      setFileName(file.name);
+      setFileUrl((ev.target?.result as string) || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const handleSubmitHomework = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSubmittingAssignment) return;
 
     setSubmitting(true);
+    setStatusBanner(null);
     try {
       await api.student.submitAssignment(activeSubmittingAssignment.id, {
         content_text: contentText,
         file_name: fileName || undefined,
+        file_url: fileUrl || undefined,
       });
 
       setActiveSubmittingAssignment(null);
       setContentText('');
       setFileName('');
-      loadAssignments();
+      setFileUrl('');
+      setStatusBanner({ type: 'success', text: 'Homework submitted and delivered to your teacher!' });
+      loadAssignments(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to submit assignment');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to submit assignment' });
     } finally {
       setSubmitting(false);
     }
@@ -100,6 +143,21 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
           Submit responses to homework tasks, track teacher grading, and read instructor feedback.
         </p>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Assignments List */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -173,7 +231,7 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
                   ) : isSubmitted ? (
                     <button
                       type="button"
-                      onClick={() => setActiveSubmittingAssignment(a)}
+                      onClick={() => openSubmitModal(a)}
                       className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                     >
                       Edit Submission
@@ -181,7 +239,7 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setActiveSubmittingAssignment(a)}
+                      onClick={() => openSubmitModal(a)}
                       className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -227,11 +285,11 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Type Your Solution / Answer *
+                  Type Your Solution / Answer {!fileUrl ? '*' : '(Optional if file attached)'}
                 </label>
                 <textarea
                   rows={6}
-                  required
+                  required={!fileUrl}
                   value={contentText}
                   onChange={(e) => setContentText(e.target.value)}
                   placeholder="Enter your complete response, derivations, step-by-step problem solutions..."
@@ -239,17 +297,38 @@ export const StudentAssignments: React.FC<StudentAssignmentsProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Attach File / Document (Optional)
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Attach Homework Photo / PDF (Optional)
                 </label>
-                <input
-                  type="text"
-                  value={fileName}
-                  onChange={(e) => setFileName(e.target.value)}
-                  placeholder="e.g. Physics_Homework_Solved.pdf"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-semibold text-slate-700 flex items-center gap-2 cursor-pointer transition-colors">
+                    <UploadCloud className="w-4 h-4 text-amber-600" />
+                    <span>Upload Photo or PDF</span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf,.doc,.docx"
+                      onChange={handleHomeworkFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {fileName && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                      <Paperclip className="w-3.5 h-3.5" />
+                      <span className="truncate max-w-[200px]">{fileName}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFileName('');
+                          setFileUrl('');
+                        }}
+                        className="text-amber-700 hover:text-red-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">

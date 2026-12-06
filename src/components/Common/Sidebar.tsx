@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { isSuperAdminUser } from '../../utils/rbac';
 import {
   LayoutDashboard,
   Users,
@@ -17,6 +18,8 @@ import {
   MessageSquare,
   Building2,
   Landmark,
+  CalendarClock,
+  FileSpreadsheet,
   X,
 } from 'lucide-react';
 
@@ -44,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { user, teacher, student, role } = useAuth();
+  const { user, teacher, student, role, hasFeature } = useAuth();
   const current = currentView || activeView || 'dashboard';
 
   const handleSelect = (viewId: string) => {
@@ -59,6 +62,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     role?.toLowerCase() === 'teacher' ||
     user?.role?.toLowerCase() === 'teacher';
 
+  const canUseLeavePtm = hasFeature('leave_ptm');
+  const canUseParentReport = hasFeature('parent_weekly_report');
+
   const teacherNavItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'students', label: 'Students Roster', icon: Users, badge: 'Manage' },
@@ -70,6 +76,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'tests', label: 'CBT Mock Tests', icon: HelpCircle, badge: 'PW/Allen' },
     { id: 'marks', label: 'Marks & Results', icon: Award },
     { id: 'announcements', label: 'Notices & Video Broadcast', icon: Megaphone },
+    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
+    ...(canUseParentReport
+      ? [{ id: 'parent-report', label: 'Parent Weekly Reports', icon: FileSpreadsheet }]
+      : []),
     { id: 'reports', label: 'Master Reports', icon: FileText },
     { id: 'school-profile', label: 'School / Tuition Profile', icon: Landmark },
     { id: 'staff', label: 'Faculty & Academy Hub', icon: Building2, badge: 'Collab' },
@@ -85,11 +95,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'attendance', label: 'My Attendance', icon: CalendarCheck },
     { id: 'marks', label: 'Marks & Scorecard', icon: Award },
     { id: 'announcements', label: 'Notices & Video Lectures', icon: Megaphone },
+    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
+    ...(canUseParentReport
+      ? [{ id: 'parent-report', label: 'Parent View & Summary', icon: FileSpreadsheet }]
+      : []),
     { id: 'school-profile', label: 'School / Tuition Info', icon: Landmark },
     { id: 'profile', label: 'My Profile', icon: User },
   ];
 
-  const navItems = isTeacher ? teacherNavItems : studentNavItems;
+  const isSuperAdmin = isSuperAdminUser(user, teacher, student);
+  const baseNavItems = isTeacher ? teacherNavItems : studentNavItems;
+  const navItems: NavItem[] = isSuperAdmin
+    ? [
+        { id: 'platform-admin', label: 'Admin Control Center', icon: ShieldCheck, badge: 'Owner' },
+        ...baseNavItems,
+      ]
+    : baseNavItems;
 
   return (
     <>
@@ -157,6 +178,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const Icon = item.icon;
             const isActive = current === item.id;
 
+            const isAdminItem = item.id === 'platform-admin';
+
             return (
               <button
                 key={item.id}
@@ -165,23 +188,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleSelect(item.id)}
                 className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all group cursor-pointer ${
                   isActive
-                    ? isTeacher
+                    ? isAdminItem
+                      ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                      : isTeacher
                       ? 'bg-indigo-600 text-white font-semibold shadow-sm'
                       : 'bg-emerald-600 text-white font-semibold shadow-sm'
+                    : isAdminItem
+                    ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-900/70 hover:text-white'
                     : 'text-slate-400 hover:text-white hover:bg-slate-800/80 active:bg-slate-800'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
+                      isActive
+                        ? 'text-white'
+                        : isAdminItem
+                        ? 'text-emerald-400'
+                        : 'text-slate-400 group-hover:text-slate-200'
                     }`}
                   />
                   <span>{item.label}</span>
                 </div>
 
                 {item.badge && !isActive && (
-                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-semibold border border-slate-700">
+                  <span
+                    className={`text-[9px] px-2 py-0.5 rounded-full font-semibold border ${
+                      isAdminItem
+                        ? 'bg-emerald-900/80 text-emerald-300 border-emerald-700'
+                        : 'bg-slate-800 text-indigo-300 border-slate-700'
+                    }`}
+                  >
                     {item.badge}
                   </span>
                 )}

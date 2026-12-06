@@ -40,22 +40,43 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
   const [targetValue, setTargetValue] = useState('All Students');
   const [attachments, setAttachments] = useState<AnnouncementAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const loadAnnouncements = async () => {
+  const loadAnnouncements = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.teacher.getAnnouncements();
-      setAnnouncements(data);
+      setAnnouncements(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAnnouncements();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadAnnouncements(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadAnnouncements(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
+
+  useEffect(() => {
+    if (initialDetailAnnouncementId && announcements.length > 0) {
+      const el = document.getElementById(`announcement-card-${initialDetailAnnouncementId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [initialDetailAnnouncementId, announcements]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -74,7 +95,6 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
           {
             name: file.name,
             url: dataUrl,
-            dataUrl,
             type: isVid ? 'video' : isImg ? 'image' : isPdf ? 'pdf' : 'document',
             size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
           },
@@ -82,6 +102,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
       };
       reader.readAsDataURL(file);
     });
+    e.target.value = '';
   };
 
   const removeAttachment = (index: number) => {
@@ -91,10 +112,11 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !message.trim()) {
-      alert('Please provide both Title and Message for the announcement.');
+      setStatusBanner({ type: 'error', text: 'Please provide both Title and Message for the announcement.' });
       return;
     }
     setSubmitting(true);
+    setStatusBanner(null);
     try {
       // Normalize YouTube embed URL or web URL
       let formattedVideoUrl = videoUrl.trim();
@@ -111,6 +133,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
         }
       }
 
+      const isAllTarget = targetValue === 'All Students' || !targetValue;
       await api.teacher.createAnnouncement({
         title: title.trim(),
         message: message.trim(),
@@ -118,7 +141,8 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
         video_url: formattedVideoUrl || undefined,
         video_title: videoTitle.trim() || undefined,
         attachments,
-        target_type: targetType,
+        target_type: isAllTarget ? 'all' : 'class',
+        target_class: isAllTarget ? undefined : targetValue,
         target_value: targetValue,
       });
 
@@ -128,9 +152,13 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
       setVideoUrl('');
       setVideoTitle('');
       setAttachments([]);
-      await loadAnnouncements();
+      setStatusBanner({
+        type: 'success',
+        text: `Notice published and delivered to ${isAllTarget ? 'all students' : targetValue}.`,
+      });
+      await loadAnnouncements(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to publish announcement');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to publish announcement' });
     } finally {
       setSubmitting(false);
     }
@@ -140,9 +168,10 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
     if (!window.confirm('Delete this announcement notice?')) return;
     try {
       await api.teacher.deleteAnnouncement(id);
-      loadAnnouncements();
+      setStatusBanner({ type: 'success', text: 'Announcement deleted.' });
+      loadAnnouncements(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to delete announcement');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to delete announcement' });
     }
   };
 
@@ -171,6 +200,21 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
         </button>
       </div>
 
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Announcements List */}
       <div className="space-y-4">
         {loading ? (
@@ -186,9 +230,12 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
         ) : (
           announcements.map((item) => (
             <div
+              id={`announcement-card-${item.id}`}
               key={item.id}
               className={`p-5 rounded-2xl border bg-white shadow-2xs transition-all ${
-                item.priority === 'urgent'
+                initialDetailAnnouncementId === item.id
+                  ? 'border-rose-400 ring-2 ring-rose-200'
+                  : item.priority === 'urgent'
                   ? 'border-red-200 ring-1 ring-red-100'
                   : item.priority === 'important'
                   ? 'border-amber-200'
@@ -259,6 +306,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                         <a
                           key={idx}
                           href={att.url}
+                          download={att.name}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-indigo-600 transition-colors"

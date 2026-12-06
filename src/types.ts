@@ -1,3 +1,5 @@
+import { SchoolFeatureKey } from './utils/featureFlags';
+
 export type Role = 'TEACHER' | 'STUDENT' | 'ADMIN' | 'teacher' | 'student' | 'admin';
 
 export interface User {
@@ -248,8 +250,9 @@ export interface Assignment {
     id: string;
     submitted_at: string;
     content_text?: string;
+    file_url?: string;
     file_name?: string;
-    status: 'submitted' | 'graded';
+    status: 'submitted' | 'graded' | 'returned' | 'late';
     marks_obtained?: number;
     marks?: number;
     feedback?: string;
@@ -468,6 +471,96 @@ export interface AuthResponse {
   teacher?: TeacherProfile;
   student?: StudentProfile;
   must_change_password?: boolean;
+  enabled_features?: SchoolFeatureKey[];
+}
+
+export interface QuestionBankItem {
+  id: string;
+  teacher_id: string;
+  academy_id: string;
+  subject: string;
+  class_name: string;
+  chapter: string;
+  topic?: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_option: 'A' | 'B' | 'C' | 'D';
+  marks?: number;
+  positive_marks?: number;
+  negative_marks: number;
+  explanation?: string;
+  source?: 'manual' | 'ai';
+  created_by_name?: string;
+  created_at: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  academy_id: string;
+  student_id: string;
+  student_code?: string;
+  student_name: string;
+  class_name: string;
+  section: string;
+  roll_number?: string;
+  leave_type: 'sick' | 'family' | 'academic' | 'other' | 'Medical' | 'Family' | 'Personal' | 'Academic';
+  from_date: string;
+  to_date: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  teacher_remarks?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at: string;
+}
+
+export interface PtmSchedule {
+  id: string;
+  academy_id: string;
+  teacher_id: string;
+  teacher_name: string;
+  title: string;
+  class_name?: string;
+  section?: string;
+  student_id?: string;
+  student_name?: string;
+  target_student_id?: string;
+  target_student_name?: string;
+  meeting_date?: string;
+  date?: string;
+  time_slot: string;
+  mode: 'online' | 'offline' | 'In-Person' | 'Online Video';
+  meeting_link?: string;
+  location?: string;
+  location_or_link?: string;
+  notes?: string;
+  agenda?: string;
+  created_at: string;
+}
+
+export interface AdmitCardScheduleRow {
+  subject: string;
+  date: string;
+  time: string;
+  room?: string;
+}
+
+export interface AdmitCardConfig {
+  id: string;
+  academy_id: string;
+  class_name: string;
+  exam_name: string;
+  exam_center?: string;
+  center_name?: string;
+  reporting_time: string;
+  instructions: string;
+  schedule: AdmitCardScheduleRow[];
+  created_by?: string;
+  updated_at: string;
 }
 
 export interface StudentCredentialsPayload {

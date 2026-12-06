@@ -18,24 +18,47 @@ interface StudentAnnouncementsProps {
   initialDetailAnnouncementId?: string;
 }
 
-export const StudentAnnouncements: React.FC<StudentAnnouncementsProps> = () => {
+export const StudentAnnouncements: React.FC<StudentAnnouncementsProps> = ({
+  initialDetailAnnouncementId,
+}) => {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        setLoading(true);
-        const data = await api.student.getAnnouncements();
-        setAnnouncements(data);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
+  const loadData = async (silent = false) => {
+    try {
+      if (!silent) setLoading(true);
+      const data = await api.student.getAnnouncements();
+      setAnnouncements(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (!silent) setLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadData();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadData(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, []);
+
+  useEffect(() => {
+    if (initialDetailAnnouncementId && announcements.length > 0) {
+      const el = document.getElementById(`student-announcement-${initialDetailAnnouncementId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [initialDetailAnnouncementId, announcements]);
 
   return (
     <div className="space-y-6">
@@ -63,9 +86,12 @@ export const StudentAnnouncements: React.FC<StudentAnnouncementsProps> = () => {
         ) : (
           announcements.map((ann) => (
             <div
+              id={`student-announcement-${ann.id}`}
               key={ann.id}
               className={`p-5 bg-white rounded-2xl border shadow-2xs transition-all ${
-                ann.priority === 'urgent'
+                initialDetailAnnouncementId === ann.id
+                  ? 'border-rose-400 ring-2 ring-rose-200'
+                  : ann.priority === 'urgent'
                   ? 'border-red-200 bg-red-50/20'
                   : ann.priority === 'important'
                   ? 'border-amber-200'
@@ -145,6 +171,7 @@ export const StudentAnnouncements: React.FC<StudentAnnouncementsProps> = () => {
                         <a
                           key={idx}
                           href={att.url}
+                          download={att.name}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-indigo-600 transition-colors"

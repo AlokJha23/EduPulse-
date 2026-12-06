@@ -23,7 +23,11 @@ import {
 
 const SUBJECTS = ['All', 'Physics', 'Chemistry', 'Mathematics', 'Biology', 'English', 'Computer Science'];
 
-export const TeacherDoubts: React.FC = () => {
+interface TeacherDoubtsProps {
+  initialDetailDoubtId?: string;
+}
+
+export const TeacherDoubts: React.FC<TeacherDoubtsProps> = ({ initialDetailDoubtId }) => {
   const { teacher } = useAuth();
   const [doubts, setDoubts] = useState<Doubt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,29 +41,50 @@ export const TeacherDoubts: React.FC = () => {
   const [solutionAttachments, setSolutionAttachments] = useState<DoubtAttachment[]>([]);
   const [isMarkAsSolution, setIsMarkAsSolution] = useState(true);
   const [submittingReply, setSubmittingReply] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const loadDoubts = async () => {
+  const loadDoubts = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const data = await api.doubts.getDoubts({
         subject: selectedSubject !== 'All' ? selectedSubject : undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
       });
       setDoubts(data);
-      if (activeDoubt) {
-        const refreshed = data.find((d) => d.id === activeDoubt.id);
-        if (refreshed) setActiveDoubt(refreshed);
-      }
+      setActiveDoubt((prevActive) => {
+        if (!prevActive) return null;
+        return data.find((d) => d.id === prevActive.id) || prevActive;
+      });
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadDoubts();
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') loadDoubts(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadDoubts(true);
+    }, 12000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      window.clearInterval(interval);
+    };
   }, [selectedSubject, statusFilter]);
+
+  useEffect(() => {
+    if (initialDetailDoubtId && doubts.length > 0) {
+      const match = doubts.find((d) => d.id === initialDetailDoubtId);
+      if (match) setActiveDoubt(match);
+    }
+  }, [initialDetailDoubtId, doubts]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -77,7 +102,6 @@ export const TeacherDoubts: React.FC = () => {
           {
             name: file.name,
             url: dataUrl,
-            dataUrl,
             type: isImg ? 'image' : isPdf ? 'pdf' : 'document',
             size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
           },
@@ -85,6 +109,7 @@ export const TeacherDoubts: React.FC = () => {
       };
       reader.readAsDataURL(file);
     });
+    e.target.value = '';
   };
 
   const removeAttachment = (index: number) => {
@@ -97,6 +122,7 @@ export const TeacherDoubts: React.FC = () => {
 
     try {
       setSubmittingReply(true);
+      setStatusBanner(null);
       await api.doubts.replyDoubt(activeDoubt.id, {
         content: solutionContent,
         attachments: solutionAttachments,
@@ -105,9 +131,10 @@ export const TeacherDoubts: React.FC = () => {
 
       setSolutionContent('');
       setSolutionAttachments([]);
-      await loadDoubts();
+      setStatusBanner({ type: 'success', text: 'Solution sent to student!' });
+      await loadDoubts(true);
     } catch (err: any) {
-      alert(err.message || 'Failed to post faculty solution');
+      setStatusBanner({ type: 'error', text: err.message || 'Failed to post faculty solution' });
     } finally {
       setSubmittingReply(false);
     }
@@ -117,9 +144,14 @@ export const TeacherDoubts: React.FC = () => {
     const nextStatus = currentStatus === 'resolved' ? 'open' : 'resolved';
     try {
       await api.doubts.updateStatus(doubtId, nextStatus as any);
-      await loadDoubts();
-    } catch (err) {
+      setStatusBanner({
+        type: 'success',
+        text: nextStatus === 'resolved' ? 'Doubt marked as resolved.' : 'Doubt reopened.',
+      });
+      await loadDoubts(true);
+    } catch (err: any) {
       console.error(err);
+      setStatusBanner({ type: 'error', text: err?.message || 'Failed to update status.' });
     }
   };
 
@@ -157,6 +189,21 @@ export const TeacherDoubts: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button type="button" onClick={() => setStatusBanner(null)} className="p-0.5 opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main Grid: Doubt List & Solution Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -379,6 +426,7 @@ export const TeacherDoubts: React.FC = () => {
                           {att.url && (
                             <a
                               href={att.url}
+                              download={att.name}
                               target="_blank"
                               rel="noreferrer"
                               className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg shrink-0"
@@ -393,7 +441,7 @@ export const TeacherDoubts: React.FC = () => {
                     {/* Image preview */}
                     {activeDoubt.attachments.filter((a) => a.type === 'image').map((imgAtt, i) => (
                       <div key={i} className="mt-2 rounded-xl overflow-hidden border border-slate-200 max-w-sm">
-                        <img src={imgAtt.url} alt="" className="w-full h-auto max-h-60 object-contain bg-slate-900/5" />
+                        <img src={imgAtt.url} alt="" referrerPolicy="no-referrer" className="w-full h-auto max-h-60 object-contain bg-slate-900/5" />
                       </div>
                     ))}
                   </div>
@@ -451,6 +499,7 @@ export const TeacherDoubts: React.FC = () => {
                             <a
                               key={rIdx}
                               href={rAtt.url}
+                              download={rAtt.name}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs text-indigo-600 font-medium hover:bg-indigo-50"
