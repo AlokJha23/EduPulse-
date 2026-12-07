@@ -445,9 +445,7 @@ export const OfflineStorageEngine = {
   },
 
   teacherSignup(payload: any) {
-    const validCodes = ['TEACHER2026', 'FACULTY@ACADEMIQ', 'ACAD2026', 'ADMIN@FACULTY2026'];
-    const cleanPasscode = (payload.faculty_passcode || '').trim().toUpperCase();
-    if (!validCodes.includes(cleanPasscode) && !cleanPasscode.startsWith('ACAD-')) {
+    if ((payload.faculty_passcode || '').trim() !== '@Alok23456') {
       throw new Error('Access Denied: Valid Faculty Security Passcode is required to register a Teacher account.');
     }
 

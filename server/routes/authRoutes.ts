@@ -19,26 +19,13 @@ import {
 
 export const authRouter = Router();
 
-// Authorized Master Faculty Passcodes for institutional security gate
-const MASTER_TEACHER_PASSCODES = [
-  'TEACHER2026',
-  'FACULTY@ACADEMIQ',
-  'ACAD2026',
-  'ADMIN@FACULTY2026',
-];
+// Authorized Master Faculty Passcode for institutional security gate
+const MASTER_TEACHER_PASSCODE = '@Alok23456';
 
 export function validateFacultyPasscode(passcode?: string): { valid: boolean; academy?: any } {
   if (!passcode || typeof passcode !== 'string') return { valid: false };
-  const clean = passcode.trim().toUpperCase();
-  if (MASTER_TEACHER_PASSCODES.includes(clean)) {
+  if (passcode.trim() === MASTER_TEACHER_PASSCODE) {
     return { valid: true };
-  }
-  const db = getDB();
-  const matchedAcademy = db.teachers.find(
-    (t) => t.academy_code && t.academy_code.trim().toUpperCase() === clean
-  );
-  if (matchedAcademy) {
-    return { valid: true, academy: matchedAcademy };
   }
   return { valid: false };
 }

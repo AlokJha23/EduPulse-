@@ -221,12 +221,10 @@ export const api = {
       return await handleResponse<{ valid: boolean; academy_name?: string; academy_code?: string; academy_logo?: string; error?: string }>(res);
     } catch (err: any) {
       if (!shouldUseOfflineFallback(err)) throw err;
-      const validCodes = ['TEACHER2026', 'FACULTY@ACADEMIQ', 'ACAD2026', 'ADMIN@FACULTY2026'];
-      const clean = (passcode || '').trim().toUpperCase();
-      if (validCodes.includes(clean) || clean.startsWith('ACAD-')) {
+      if ((passcode || '').trim() === '@Alok23456') {
         return { valid: true };
       }
-      throw err;
+      throw new Error('Invalid Faculty Authorization Passcode. Please contact your institution administrator.');
     }
   },
 

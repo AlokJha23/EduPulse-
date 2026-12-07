@@ -261,14 +261,14 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
         ? [
             '**Teacher / School Sign Up karne ka tarika:**',
             '- Login page par **Teacher Sign Up** tab select karein.',
-            '- **Faculty Authorization Passcode** daalein (jaise `TEACHER2026`, `FACULTY@ACADEMIQ`, ya `ACAD2026`), ya kisi existing school ko join karne ke liye uska **School Code** daalein.',
+            '- **Faculty Authorization Passcode** daalein (institution administrator dwara diya gaya passcode), aur kisi existing school ko join karne ke liye uska **School Code** bhi daal sakte hain.',
             '- Apna Name, Teacher ID (jaise `TCH-01`), Email, Password (kam se kam 6 characters), Subject aur School Name + Logo bharein.',
             '- Submit karte hi aapka school workspace aur Class 1–12 automatically ready ho jayega!',
           ].join('\n')
         : [
             '**How Teachers / Schools Sign Up:**',
             '- Open the **Teacher Sign Up** tab on the login screen.',
-            '- Enter a **Faculty Authorization Passcode** (e.g., `TEACHER2026`, `FACULTY@ACADEMIQ`, or `ACAD2026`) for a new school, or enter an existing **School Code** to join a school.',
+            '- Enter the authorized **Faculty Authorization Passcode** provided by your institution administrator, plus an existing **School Code** if joining an existing school.',
             '- Fill in your Name, Teacher ID, Email, Password (min 6 characters), Subject, School Name, and optional School Logo.',
             '- Once created, your school dashboard and starter classes (Class 1–12) are provisioned immediately.',
           ].join('\n'),
