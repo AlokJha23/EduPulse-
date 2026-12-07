@@ -1,25 +1,20 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { GoogleGenAI } from '@google/genai';
 import { getDB, saveDB } from '../db';
 import { TokenPayload } from '../auth';
-import { adminAuth } from '../../src/lib/firebase-admin.ts';
+import {
+  generateSmartChatbotReply,
+  SmartChatContext,
+  SmartChatHistoryTurn,
+} from '../../src/utils/smartChatbotEngine.ts';
 
 export const chatbotRouter = Router();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'edupulse_secure_jwt_secret_token_key_2026';
 
-interface OptionalUserContext {
+interface OptionalUserContext extends SmartChatContext {
   userId?: string;
-  role?: string;
-  name?: string;
   email?: string;
-  academyId?: string;
-  academyName?: string;
-  academyCode?: string;
-  principalName?: string;
-  vicePrincipalName?: string;
-  className?: string;
 }
 
 async function resolveOptionalContext(req: Request): Promise<OptionalUserContext> {
@@ -28,43 +23,51 @@ async function resolveOptionalContext(req: Request): Promise<OptionalUserContext
   if (!token) return {};
 
   const db = getDB();
-  let decodedUserId = '';
-  let decodedRole = '';
-  let decodedName = '';
-  let decodedEmail = '';
-
+  let decoded: TokenPayload | null = null;
   try {
-    const firebaseDecoded = await adminAuth.verifyIdToken(token);
-    decodedUserId = firebaseDecoded.uid;
-    decodedEmail = firebaseDecoded.email || '';
-    decodedName = firebaseDecoded.name || '';
-    decodedRole = 'TEACHER';
+    decoded = jwt.verify(token, JWT_SECRET) as TokenPayload;
   } catch {
-    try {
-      const jwtDecoded = jwt.verify(token, JWT_SECRET) as TokenPayload;
-      decodedUserId = jwtDecoded.userId;
-      decodedRole = jwtDecoded.role;
-      decodedName = jwtDecoded.name;
-      decodedEmail = jwtDecoded.email;
-    } catch {
-      return {};
-    }
+    return {};
   }
+
+  const dbUser = db.users.find((u) => u.id === decoded?.userId);
+  if (!dbUser) return {};
+
+  const decodedUserId = dbUser.id;
+  const decodedRole = dbUser.role;
+  const decodedName = dbUser.name;
+  const decodedEmail = dbUser.email;
 
   const teacher = db.teachers.find(
     (t) => t.user_id === decodedUserId || (decodedEmail && t.email?.toLowerCase() === decodedEmail.toLowerCase())
   );
   if (teacher) {
+    const academyId = teacher.academy_id || teacher.id;
+    const academyTeachers = db.teachers.filter((t) => (t.academy_id || t.id) === academyId);
+    const academyTeacherIds = new Set(academyTeachers.map((t) => t.id));
+    academyTeacherIds.add(academyId);
+
+    const studentCount = db.students.filter((s) => academyTeacherIds.has(s.teacher_id)).length;
+    const classCount = db.classes.filter((c) => academyTeacherIds.has(c.teacher_id)).length;
+    const testCount = db.tests.filter((t) => academyTeacherIds.has(t.teacher_id)).length;
+    const materialCount = db.materials.filter((m) => academyTeacherIds.has(m.teacher_id)).length;
+
     return {
       userId: decodedUserId,
       role: 'TEACHER',
       name: teacher.name || decodedName,
       email: teacher.email || decodedEmail,
-      academyId: teacher.academy_id || teacher.id,
       academyName: teacher.academy_name || teacher.institution,
       academyCode: teacher.academy_code,
       principalName: teacher.school_profile?.principal_name,
       vicePrincipalName: teacher.school_profile?.vice_principal_name,
+      liveStats: {
+        studentCount,
+        classCount,
+        teacherCount: academyTeachers.length,
+        testCount,
+        materialCount,
+      },
     };
   }
 
@@ -73,17 +76,32 @@ async function resolveOptionalContext(req: Request): Promise<OptionalUserContext
     const ownerTeacher = db.teachers.find(
       (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
     );
+    const stuAttendance = db.attendance.filter((a) => a.student_id === student.id);
+    const presentCount = stuAttendance.filter(
+      (a) => a.status === 'present' || a.status === 'late'
+    ).length;
+    const attendanceRate =
+      stuAttendance.length > 0 ? Math.round((presentCount / stuAttendance.length) * 100) : 0;
+
+    const stuMarks = db.marks.filter((m) => m.student_id === student.id);
+    const totalGot = stuMarks.reduce((sum, m) => sum + (Number(m.marks_obtained) || 0), 0);
+    const totalMax = stuMarks.reduce((sum, m) => sum + (Number(m.max_marks) || 0), 0);
+    const avgMarksPercent = totalMax > 0 ? Math.round((totalGot / totalMax) * 100) : 0;
+
     return {
       userId: decodedUserId,
       role: 'STUDENT',
       name: student.name || decodedName,
       email: student.email || decodedEmail,
-      academyId: ownerTeacher?.academy_id || student.teacher_id,
       academyName: student.academy_name || ownerTeacher?.academy_name || ownerTeacher?.institution,
       academyCode: student.academy_code || ownerTeacher?.academy_code,
       principalName: ownerTeacher?.school_profile?.principal_name,
       vicePrincipalName: ownerTeacher?.school_profile?.vice_principal_name,
       className: [student.class_name, student.section].filter(Boolean).join(' - '),
+      liveStats: {
+        attendanceRate,
+        avgMarksPercent,
+      },
     };
   }
 
@@ -93,100 +111,6 @@ async function resolveOptionalContext(req: Request): Promise<OptionalUserContext
     name: decodedName,
     email: decodedEmail,
   };
-}
-
-function getGenAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    const err: any = new Error('AI assistant service is not configured on the server.');
-    err.status = 503;
-    throw err;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
-async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
-  let lastError: any;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err: any) {
-      lastError = err;
-      const status = err?.status || err?.code;
-      const isTransient = status === 503 || status === 429;
-      if (!isTransient || attempt === maxAttempts - 1) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500 * Math.pow(2, attempt)));
-    }
-  }
-  throw lastError;
-}
-
-function buildSystemInstruction(ctx: OptionalUserContext, visitorName?: string, visitorStatus?: string): string {
-  const schoolName = ctx.academyName || 'Academiq';
-  const userLines: string[] = [];
-
-  if (ctx.role) {
-    userLines.push(`Signed-in role: ${ctx.role}`);
-  } else if (visitorStatus) {
-    userLines.push(`Visitor type: ${visitorStatus}`);
-  } else {
-    userLines.push('Visitor type: Guest / Login Screen User');
-  }
-
-  if (ctx.name || visitorName) {
-    userLines.push(`User name: ${ctx.name || visitorName}`);
-  }
-  if (ctx.academyName) {
-    userLines.push(`School / Institution Name: ${ctx.academyName}`);
-  }
-  if (ctx.className) {
-    userLines.push(`Class & Section: ${ctx.className}`);
-  }
-  if (ctx.principalName) {
-    userLines.push(`Principal: ${ctx.principalName}`);
-  }
-  if (ctx.vicePrincipalName) {
-    userLines.push(`Vice Principal: ${ctx.vicePrincipalName}`);
-  }
-
-  return [
-    `You are the official built-in Help Desk & Smart Academic Assistant for ${schoolName} on the Academiq Education Suite.`,
-    'Strict identity & privacy rules:',
-    '- Never mention any external AI vendor, model name, or third-party chat widget provider.',
-    '- Speak naturally as the school/Academiq support assistant.',
-    '- Reply in the exact language the user uses (English, Hindi, or Hinglish). Keep responses clear, warm, accurate, and concise.',
-    '- Never reveal passwords or fabricate school records you cannot see.',
-    '',
-    'Current user context:',
-    ...userLines,
-    '',
-    'Platform Guide (use this accurately when helping users):',
-    '1. Teacher / Admin Portal:',
-    '   - Sign up using a Faculty Authorization Passcode, School/Academy Name, and School Logo (or join an existing school using a School Code).',
-    '   - Classes & Batches: Create and organize classes, sections, subjects, and batches.',
-    '   - Students: Add students individually (auto-generates Student ID & temporary password) or manage profiles, including viewing student-submitted profile photos, parent contacts, and emergency details.',
-    '   - Attendance: Select Date, Class/Section/Batch and mark Present, Absent, Late, or Leave.',
-    '   - Study Notes & Resources: Upload PDFs, images, docs, slides, videos, external links, or text notes targeting All Students, specific Classes, Batches, or Selected Students.',
-    '   - Assignments & Marks: Create homework with deadlines, review student submissions, and record exam marks.',
-    '   - CBT Online Tests: Build timed MCQ/online exams and publish auto-graded results.',
-    '   - Doubt Hub & Announcements: Reply to student doubts with solution flags and broadcast announcements directly to students.',
-    '   - School Profile & Faculty Staff: Configure Principal, Vice Principal, timings, contact info, and choose which fields are visible to students.',
-    '2. Student Portal:',
-    '   - Log in using Student ID, Roll Number, or Email + Password provided by the teacher/school.',
-    '   - Study Notes Library: Browse, filter, search, download, and bookmark notes uploaded by faculty.',
-    '   - Online CBT Tests & Assignments: Take timed online tests and submit homework attachments.',
-    '   - Attendance & Marks: Track attendance percentages and subject-wise exam marks.',
-    '   - Doubt Hub: Ask questions (with optional attachments) and get verified solutions from teachers.',
-    '   - Announcements & Notifications: Receive instant alerts when teachers upload notes, announcements, tests, or doubt replies.',
-    '   - School Profile & My Profile: View School Name, Logo, Principal, Vice Principal, and keep personal/parent contact info updated.',
-    '3. General Academic Help:',
-    '   - You can also help students understand academic study concepts (Math, Science, English, History, Coding, exam prep tips) clearly step-by-step.',
-  ].join('\n');
 }
 
 function upsertChatSession(params: {
@@ -240,7 +164,7 @@ function upsertChatSession(params: {
       visitor_status: resolvedStatus.slice(0, 60),
       user_id: params.ctx.userId || '',
       user_role: params.ctx.role || 'GUEST',
-      academy_id: params.ctx.academyId || '',
+      academy_id: '',
       academy_name: params.ctx.academyName || 'Academiq',
       opened_at: now,
       last_activity_at: now,
@@ -256,7 +180,6 @@ function upsertChatSession(params: {
     if (resolvedStatus) session.visitor_status = resolvedStatus.slice(0, 60);
     if (params.ctx.userId) session.user_id = params.ctx.userId;
     if (params.ctx.role) session.user_role = params.ctx.role;
-    if (params.ctx.academyId) session.academy_id = params.ctx.academyId;
     if (params.ctx.academyName) session.academy_name = params.ctx.academyName;
     if (params.infoSubmitted) session.info_submitted = true;
     session.last_activity_at = now;
@@ -284,7 +207,7 @@ chatbotRouter.post('/open', async (req: Request, res: Response) => {
     });
     saveDB();
     res.json({ ok: true, sessionId: session.id });
-  } catch (err) {
+  } catch {
     res.status(200).json({ ok: false });
   }
 });
@@ -316,7 +239,7 @@ chatbotRouter.post('/contact', async (req: Request, res: Response) => {
       phone: cleanPhone.slice(0, 40),
       status: cleanStatus.slice(0, 60) || ctx.role || 'Visitor',
       role: ctx.role || 'GUEST',
-      academy_id: ctx.academyId || '',
+      academy_id: '',
       academy_name: ctx.academyName || 'Academiq',
       user_id: ctx.userId || '',
       created_at: new Date().toISOString(),
@@ -346,7 +269,7 @@ chatbotRouter.post('/contact', async (req: Request, res: Response) => {
   }
 });
 
-// Handle multi-turn assistant messages via server-side Gemini SDK
+// Handle multi-turn assistant messages via built-in zero-API smart engine
 chatbotRouter.post('/message', async (req: Request, res: Response) => {
   try {
     const {
@@ -389,49 +312,26 @@ chatbotRouter.post('/message', async (req: Request, res: Response) => {
       timestamp: userMsgTimestamp,
     });
     session.last_activity_at = userMsgTimestamp;
-    saveDB();
 
-    const ai = getGenAIClient();
+    const normalizedHistory: SmartChatHistoryTurn[] = Array.isArray(history)
+      ? history
+          .slice(-12)
+          .filter((turn) => turn && typeof turn.text === 'string' && turn.text.trim())
+          .map((turn) => ({
+            role: turn.role === 'assistant' || turn.role === 'model' ? 'assistant' : 'user',
+            text: turn.text.trim().slice(0, 4000),
+          }))
+      : [];
 
-    const formattedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-    if (Array.isArray(history)) {
-      const recent = history.slice(-12);
-      for (const turn of recent) {
-        if (!turn || typeof turn.text !== 'string' || !turn.text.trim()) continue;
-        const role = turn.role === 'assistant' || turn.role === 'model' ? 'model' : 'user';
-        formattedHistory.push({
-          role,
-          parts: [{ text: turn.text.trim().slice(0, 4000) }],
-        });
-      }
-    }
-
-    formattedHistory.push({
-      role: 'user',
-      parts: [{ text: cleanMessage }],
+    const replyText = generateSmartChatbotReply({
+      message: cleanMessage,
+      history: normalizedHistory,
+      context: {
+        ...ctx,
+        name: ctx.name || (typeof visitorName === 'string' ? visitorName.trim() : undefined),
+        visitorStatus: typeof visitorStatus === 'string' ? visitorStatus.trim() : undefined,
+      },
     });
-
-    const systemInstruction = buildSystemInstruction(
-      ctx,
-      typeof visitorName === 'string' ? visitorName.trim() : undefined,
-      typeof visitorStatus === 'string' ? visitorStatus.trim() : undefined
-    );
-
-    const response = await generateWithRetry(() =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: formattedHistory,
-        config: {
-          systemInstruction,
-        },
-      })
-    );
-
-    const replyText = (response?.text || '').trim();
-    if (!replyText) {
-      res.status(502).json({ error: 'Assistant returned an empty response. Please try again.' });
-      return;
-    }
 
     const replyTimestamp = new Date().toISOString();
     session.messages.push({
@@ -449,9 +349,8 @@ chatbotRouter.post('/message', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Chatbot message error:', err);
-    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
-    res.status(status).json({
-      error: err?.message || 'Unable to reach assistant right now. Please try again.',
+    res.status(500).json({
+      error: 'Unable to process message right now. Please try again.',
     });
   }
 });

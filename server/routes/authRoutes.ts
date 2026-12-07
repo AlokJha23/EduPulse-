@@ -599,27 +599,10 @@ authRouter.post('/change-password', authenticateToken, (req: AuthenticatedReques
 // Get Current Authenticated Profile
 authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
   const db = getDB();
-  let user = db.users.find((u) => u.id === req.user?.userId);
-
-  if (!user && req.user) {
-    user = {
-      id: req.user.userId,
-      role: req.user.role,
-      name: req.user.name || 'Educator',
-      email: req.user.email || '',
-      phone: '',
-      password_hash: '',
-      profile_photo: '',
-      must_change_password: false,
-      is_active: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    db.users.push(user);
-  }
+  const user = db.users.find((u) => u.id === req.user?.userId);
 
   if (!user) {
-    res.status(404).json({ error: 'User not found.' });
+    res.status(401).json({ error: 'User session not found. Please login or sign up.' });
     return;
   }
 
@@ -636,24 +619,8 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
   let student: StudentProfile | undefined;
 
   if (user.role === 'TEACHER') {
-    const rawTeacher = db.teachers.find((t) => t.user_id === user?.id || t.id === req.user?.teacherId);
-    if (!rawTeacher && req.user?.userId) {
-      const created: TeacherProfile = {
-        id: req.user.teacherId || `tea_${req.user.userId}`,
-        user_id: req.user.userId,
-        teacher_id: `TCH-${req.user.userId.slice(0, 6).toUpperCase()}`,
-        name: user.name,
-        email: user.email,
-        phone: '',
-        subject: 'General Academics',
-        institution: 'Academiq Academy',
-        classes_taught: Array.from({ length: 12 }, (_, i) => `Class ${i + 1} - Section A`),
-        bio: 'Educator profile on Academiq.',
-        profile_photo: user.profile_photo,
-      };
-      db.teachers.push(created);
-      teacher = hydrateTeacherWithBranding(db, created);
-    } else if (rawTeacher) {
+    const rawTeacher = db.teachers.find((t) => t.user_id === user.id || t.id === req.user?.teacherId);
+    if (rawTeacher) {
       teacher = hydrateTeacherWithBranding(db, rawTeacher);
     }
   } else if (user.role === 'STUDENT') {

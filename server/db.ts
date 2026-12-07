@@ -86,6 +86,7 @@ interface DatabaseSchema {
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const DB_BACKUP_FILE = path.join(DATA_DIR, 'db.backup.json');
 
 // In-memory cache
 let db: DatabaseSchema = {
@@ -116,88 +117,99 @@ let db: DatabaseSchema = {
   admit_card_configs: [],
 };
 
-// Ensure data folder exists
+// Ensure data folder exists safely
 function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('Data directory notice:', err);
   }
 }
 
-// Save database to disk atomically
+// Save database to disk atomically with backup mirror
 export function saveDB() {
   try {
     ensureDataDir();
+    const serialized = JSON.stringify(db, null, 2);
     const tempFile = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(db, null, 2), 'utf-8');
+    fs.writeFileSync(tempFile, serialized, 'utf-8');
     fs.renameSync(tempFile, DB_FILE);
+
+    const backupTemp = `${DB_BACKUP_FILE}.tmp`;
+    fs.writeFileSync(backupTemp, serialized, 'utf-8');
+    fs.renameSync(backupTemp, DB_BACKUP_FILE);
   } catch (err) {
     console.error('Failed to save database to disk:', err);
   }
 }
 
+function hydrateSchema(parsed: any): DatabaseSchema {
+  return {
+    users: Array.isArray(parsed?.users) ? parsed.users : [],
+    teachers: Array.isArray(parsed?.teachers) ? parsed.teachers : [],
+    students: Array.isArray(parsed?.students) ? parsed.students : [],
+    classes: Array.isArray(parsed?.classes) ? parsed.classes : [],
+    attendance: Array.isArray(parsed?.attendance) ? parsed.attendance : [],
+    materials: Array.isArray(parsed?.materials) ? parsed.materials : [],
+    assignments: Array.isArray(parsed?.assignments) ? parsed.assignments : [],
+    assignment_submissions: Array.isArray(parsed?.assignment_submissions) ? parsed.assignment_submissions : [],
+    tests: Array.isArray(parsed?.tests) ? parsed.tests : [],
+    test_questions: Array.isArray(parsed?.test_questions) ? parsed.test_questions : [],
+    test_results: Array.isArray(parsed?.test_results) ? parsed.test_results : [],
+    marks: Array.isArray(parsed?.marks) ? parsed.marks : [],
+    announcements: Array.isArray(parsed?.announcements) ? parsed.announcements : [],
+    notifications: Array.isArray(parsed?.notifications) ? parsed.notifications : [],
+    faculty_memos: Array.isArray(parsed?.faculty_memos) ? parsed.faculty_memos : [],
+    doubts: Array.isArray(parsed?.doubts) ? parsed.doubts : [],
+    bookmarks: Array.isArray(parsed?.bookmarks) ? parsed.bookmarks : [],
+    chat_contacts: Array.isArray(parsed?.chat_contacts) ? parsed.chat_contacts : [],
+    chat_sessions: Array.isArray(parsed?.chat_sessions) ? parsed.chat_sessions : [],
+    suspended_academies: Array.isArray(parsed?.suspended_academies) ? parsed.suspended_academies : [],
+    academy_features:
+      parsed?.academy_features && typeof parsed.academy_features === 'object' ? parsed.academy_features : {},
+    question_bank: Array.isArray(parsed?.question_bank) ? parsed.question_bank : [],
+    leave_requests: Array.isArray(parsed?.leave_requests) ? parsed.leave_requests : [],
+    ptm_schedules: Array.isArray(parsed?.ptm_schedules) ? parsed.ptm_schedules : [],
+    admit_card_configs: Array.isArray(parsed?.admit_card_configs) ? parsed.admit_card_configs : [],
+  };
+}
+
 // Initialize clean empty database
 function seedInitialData() {
-  db = {
-    users: [],
-    teachers: [],
-    students: [],
-    classes: [],
-    attendance: [],
-    materials: [],
-    assignments: [],
-    assignment_submissions: [],
-    tests: [],
-    test_questions: [],
-    test_results: [],
-    marks: [],
-    announcements: [],
-    notifications: [],
-    faculty_memos: [],
-    doubts: [],
-    bookmarks: [],
-    chat_contacts: [],
-    chat_sessions: [],
-    suspended_academies: [],
-    academy_features: {},
-    question_bank: [],
-    leave_requests: [],
-    ptm_schedules: [],
-    admit_card_configs: [],
-  };
-
+  db = hydrateSchema({});
   saveDB();
   console.log('Database initialized with clean schema.');
 }
 
-// Load DB from file or seed
+// Load DB from file or recover from backup before initializing empty
 export function initDB() {
   ensureDataDir();
   if (fs.existsSync(DB_FILE)) {
     try {
       const data = fs.readFileSync(DB_FILE, 'utf-8');
-      db = JSON.parse(data);
-      if (!Array.isArray(db.doubts)) db.doubts = [];
-      if (!Array.isArray(db.notifications)) db.notifications = [];
-      if (!Array.isArray(db.announcements)) db.announcements = [];
-      if (!Array.isArray(db.materials)) db.materials = [];
-      if (!Array.isArray(db.bookmarks)) db.bookmarks = [];
-      if (!Array.isArray(db.faculty_memos)) db.faculty_memos = [];
-      if (!Array.isArray(db.chat_contacts)) db.chat_contacts = [];
-      if (!Array.isArray(db.chat_sessions)) db.chat_sessions = [];
-      if (!Array.isArray(db.suspended_academies)) db.suspended_academies = [];
-      if (!db.academy_features || typeof db.academy_features !== 'object') db.academy_features = {};
-      if (!Array.isArray(db.question_bank)) db.question_bank = [];
-      if (!Array.isArray(db.leave_requests)) db.leave_requests = [];
-      if (!Array.isArray(db.ptm_schedules)) db.ptm_schedules = [];
-      if (!Array.isArray(db.admit_card_configs)) db.admit_card_configs = [];
+      db = hydrateSchema(JSON.parse(data));
       console.log('Database successfully loaded from file.');
+      return;
     } catch (err) {
-      console.error('Failed to parse database file. Re-seeding...', err);
-      seedInitialData();
+      console.error('Failed to parse primary database file. Checking backup...', err);
     }
-  } else {
-    seedInitialData();
   }
+
+  if (fs.existsSync(DB_BACKUP_FILE)) {
+    try {
+      const backupData = fs.readFileSync(DB_BACKUP_FILE, 'utf-8');
+      db = hydrateSchema(JSON.parse(backupData));
+      saveDB();
+      console.log('Database recovered cleanly from backup file.');
+      return;
+    } catch (backupErr) {
+      console.error('Backup database recovery failed. Initializing clean schema...', backupErr);
+    }
+  }
+
+  seedInitialData();
 }
 
 // Export database accessors

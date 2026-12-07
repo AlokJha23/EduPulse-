@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import nodemailer from 'nodemailer';
-import { GoogleGenAI, Type } from '@google/genai';
+import { generateSmartQuestionsOffline } from '../../src/utils/smartQuestionGenerator.ts';
 import { getDB, saveDB } from '../db';
 import {
   authenticateToken,
@@ -2907,14 +2907,6 @@ teacherRouter.post(
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(503).json({
-        error: 'Gemini AI API key is not configured on the server. Please ask the administrator to configure GEMINI_API_KEY.',
-      });
-      return;
-    }
-
     const teacher = getTeacherProfile(req, res);
     if (!teacher) return;
     const ws = getTeacherWorkspace(teacher);
@@ -2925,82 +2917,14 @@ teacherRouter.post(
     const negMarks = negative_marks !== undefined ? Number(negative_marks) : 1;
 
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const prompt = [
-        `Generate ${safeCount} high-quality single-choice MCQ questions for ${class_name || 'Class 10'} students.`,
-        `Subject: ${String(subject).trim()}`,
-        `Topic / Chapter: ${String(topic).trim()}`,
-        `Difficulty Level: ${safeDiff}`,
-        'Ensure each question has 4 distinct, unambiguous options (A, B, C, D), exactly one correct_option ("A" | "B" | "C" | "D"), and a concise step-by-step explanation.',
-      ].join('\n');
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    question_text: { type: Type.STRING },
-                    option_a: { type: Type.STRING },
-                    option_b: { type: Type.STRING },
-                    option_c: { type: Type.STRING },
-                    option_d: { type: Type.STRING },
-                    correct_option: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                    section: { type: Type.STRING },
-                  },
-                  required: [
-                    'question_text',
-                    'option_a',
-                    'option_b',
-                    'option_c',
-                    'option_d',
-                    'correct_option',
-                    'explanation',
-                  ],
-                },
-              },
-            },
-            required: ['questions'],
-          },
-        },
-      });
-
-      const rawText = (response?.text || '').trim();
-      const parsed = JSON.parse(rawText || '{}');
-      const generatedList = Array.isArray(parsed?.questions) ? parsed.questions : [];
-      if (generatedList.length === 0) {
-        res.status(502).json({ error: 'AI returned no valid questions. Please retry with a clearer topic.' });
-        return;
-      }
-
-      const normalizedQuestions = generatedList.slice(0, safeCount).map((q: any) => {
-        const opt = String(q.correct_option || 'A').trim().toUpperCase();
-        return {
-          section: String(q.section || subject).trim(),
-          question_type: 'mcq' as const,
-          question_text: String(q.question_text || '').trim(),
-          option_a: String(q.option_a || '').trim(),
-          option_b: String(q.option_b || '').trim(),
-          option_c: String(q.option_c || '').trim(),
-          option_d: String(q.option_d || '').trim(),
-          correct_option: ['A', 'B', 'C', 'D'].includes(opt) ? opt : 'A',
-          marks: posMarks,
-          positive_marks: posMarks,
-          negative_marks: negMarks,
-          explanation: String(q.explanation || '').trim(),
-        };
+      const normalizedQuestions = generateSmartQuestionsOffline({
+        topic: String(topic).trim(),
+        subject: String(subject).trim(),
+        class_name: String(class_name || 'Class 10').trim(),
+        difficulty: safeDiff,
+        count: safeCount,
+        positive_marks: posMarks,
+        negative_marks: negMarks,
       });
 
       let savedToBankCount = 0;
@@ -3010,7 +2934,7 @@ teacherRouter.post(
           db.question_bank = [];
         }
         const now = new Date().toISOString();
-        normalizedQuestions.forEach((q: any, idx: number) => {
+        normalizedQuestions.forEach((q, idx) => {
           db.question_bank.push({
             id: `qb-ai-${Date.now()}-${idx}`,
             academy_id: ws.academyId,
@@ -3028,7 +2952,7 @@ teacherRouter.post(
             positive_marks: posMarks,
             negative_marks: negMarks,
             explanation: q.explanation,
-            created_by_name: `${teacher.name} (AI Assisted)`,
+            created_by_name: `${teacher.name} (Smart Generator)`,
             created_at: now,
           });
           savedToBankCount++;
@@ -3041,10 +2965,9 @@ teacherRouter.post(
         saved_to_bank_count: savedToBankCount,
       });
     } catch (err: any) {
-      console.error('AI question generation failed:', err);
-      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 502;
-      res.status(status).json({
-        error: err?.message || 'Unable to generate questions with AI right now. Please verify server Gemini configuration and retry.',
+      console.error('Smart question generation failed:', err);
+      res.status(500).json({
+        error: err?.message || 'Unable to generate questions right now. Please try again.',
       });
     }
   }

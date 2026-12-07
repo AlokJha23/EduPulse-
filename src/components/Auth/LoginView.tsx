@@ -7,7 +7,6 @@ import {
   Users,
   Lock,
   Unlock,
-  Mail,
   Building,
   KeyRound,
   AlertCircle,
@@ -35,20 +34,21 @@ export const LoginView: React.FC = () => {
     loginTeacher,
     signupTeacher,
     loginStudent,
-    loginWithGoogle,
-    resetPassword,
+    authError,
+    clearAuthError,
   } = useAuth();
 
   const [tab, setTab] = useState<TabMode>('teacher_login');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const displayError = error || authError || '';
+  const clearAllErrors = () => {
+    setError('');
+    clearAuthError();
+  };
   const [loading, setLoading] = useState(false);
   const [resetMode, setResetMode] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetMessage, setResetMessage] = useState('');
-  const [resetSending, setResetSending] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   // Faculty Security Passcode Gate state
   const [facultyPasscode, setFacultyPasscode] = useState('');
@@ -120,7 +120,7 @@ export const LoginView: React.FC = () => {
   const handleSchoolLogoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setError('');
+    clearAllErrors();
     setLogoUploading(true);
     try {
       const dataUrl = await readImageFileAsDataUrl(file, 512);
@@ -135,7 +135,7 @@ export const LoginView: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    clearAllErrors();
     setLoading(true);
 
     try {
@@ -151,41 +151,9 @@ export const LoginView: React.FC = () => {
     }
   };
 
-  const handleGoogleLogin = async () => {
-    setError('');
-    setGoogleLoading(true);
-    try {
-      await loginWithGoogle();
-    } catch (err: any) {
-      setError(err?.message || 'Google sign-in failed. Please try again.');
-    } finally {
-      setGoogleLoading(false);
-    }
-  };
-
-  const handleSendReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setResetMessage('');
-    const targetEmail = (resetEmail || identifier).trim();
-    if (!targetEmail || !targetEmail.includes('@')) {
-      setError('Please enter your registered email address to receive a password reset link.');
-      return;
-    }
-    setResetSending(true);
-    try {
-      await resetPassword(targetEmail);
-      setResetMessage(`Password reset link sent to ${targetEmail}. Please check your inbox and spam folder.`);
-    } catch (err: any) {
-      setError(err?.message || 'Unable to send password reset email. Please check the email address.');
-    } finally {
-      setResetSending(false);
-    }
-  };
-
   const handleTeacherSignup = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    clearAllErrors();
 
     if (!isPasscodeUnlocked || !facultyPasscode.trim()) {
       setError('Security Verification Required: Please enter and verify the Faculty Authorization Passcode.');
@@ -336,7 +304,7 @@ export const LoginView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setTab('teacher_login');
-                  setError('');
+                  clearAllErrors();
                 }}
                 className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'teacher_login'
@@ -353,7 +321,7 @@ export const LoginView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setTab('student_login');
-                  setError('');
+                  clearAllErrors();
                 }}
                 className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'student_login'
@@ -370,7 +338,7 @@ export const LoginView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setTab('teacher_signup');
-                  setError('');
+                  clearAllErrors();
                 }}
                 className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'teacher_signup'
@@ -396,7 +364,7 @@ export const LoginView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setTab('student_signup');
-                  setError('');
+                  clearAllErrors();
                 }}
                 className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'student_signup'
@@ -410,10 +378,10 @@ export const LoginView: React.FC = () => {
             </div>
 
             <div className="p-6 sm:p-8">
-              {error && (
+              {displayError && (
                 <div id="auth-error-banner" className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
                   <AlertCircle className="w-5 h-5 shrink-0 text-red-600 mt-0.5" />
-                  <span>{error}</span>
+                  <span>{displayError}</span>
                 </div>
               )}
 
@@ -456,11 +424,7 @@ export const LoginView: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setResetMode((v) => !v);
-                            setResetMessage('');
                             setError('');
-                            if (!resetEmail && identifier.includes('@')) {
-                              setResetEmail(identifier);
-                            }
                           }}
                           className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
                         >
@@ -482,32 +446,11 @@ export const LoginView: React.FC = () => {
                     </div>
 
                     {resetMode && (
-                      <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl space-y-2.5">
-                        <div className="text-xs font-semibold text-indigo-900">
-                          Reset Password via Email
-                        </div>
-                        <div className="flex gap-2">
-                          <input
-                            id="teacher-reset-email-input"
-                            type="email"
-                            value={resetEmail}
-                            onChange={(e) => setResetEmail(e.target.value)}
-                            placeholder="Enter registered email"
-                            className="flex-1 px-3 py-2 rounded-lg border border-indigo-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                          />
-                          <button
-                            id="teacher-reset-submit-btn"
-                            type="button"
-                            onClick={handleSendReset}
-                            disabled={resetSending}
-                            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
-                          >
-                            {resetSending ? 'Sending...' : 'Send Reset Link'}
-                          </button>
-                        </div>
-                        {resetMessage && (
-                          <p className="text-xs text-emerald-700 font-medium">{resetMessage}</p>
-                        )}
+                      <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl space-y-1.5 text-xs text-indigo-900">
+                        <div className="font-semibold">Local Password Recovery</div>
+                        <p className="text-indigo-800 leading-relaxed">
+                          This platform runs in permanent API-free mode without external email links. Please ask your Platform Administrator or School Principal to issue a new temporary password from the Admin / Staff console, then sign in and set your new password.
+                        </p>
                       </div>
                     )}
 
@@ -525,25 +468,6 @@ export const LoginView: React.FC = () => {
                       {loading ? 'Authenticating...' : 'Sign In as Teacher'}
                     </button>
                   </form>
-
-                  <div className="relative py-1 flex items-center">
-                    <div className="flex-grow border-t border-slate-200" />
-                    <span className="shrink mx-3 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                      or continue with
-                    </span>
-                    <div className="flex-grow border-t border-slate-200" />
-                  </div>
-
-                  <button
-                    id="teacher-google-login-btn"
-                    type="button"
-                    onClick={handleGoogleLogin}
-                    disabled={googleLoading || loading}
-                    className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg font-semibold text-sm shadow-2xs transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Mail className="w-4 h-4 text-indigo-600" />
-                    <span>{googleLoading ? 'Connecting Google...' : 'Sign in with Google'}</span>
-                  </button>
                 </div>
               )}
 

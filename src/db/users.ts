@@ -11,10 +11,11 @@ export interface UserSyncPayload {
   phone?: string;
   subject?: string;
   institution?: string;
+  silent?: boolean;
 }
 
 export async function getOrCreateUser(payload: UserSyncPayload) {
-  const { uid, email, name = 'Educator', role = 'TEACHER', photoUrl = '', phone = '', subject = 'General Academics', institution = 'Academiq Academy' } = payload;
+  const { uid, email, name = 'Educator', role = 'TEACHER', photoUrl = '', phone = '', subject = 'General Academics', institution = 'Academiq Academy', silent = false } = payload;
 
   try {
     // 1. Upsert into users table
@@ -103,7 +104,9 @@ export async function getOrCreateUser(payload: UserSyncPayload) {
 
     return { user: userRecord, teacher: teacherRecord };
   } catch (error) {
-    console.error('getOrCreateUser database error:', error);
+    if (!silent) {
+      console.error('getOrCreateUser database error:', error);
+    }
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }

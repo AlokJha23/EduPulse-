@@ -9,7 +9,6 @@ import {
   getAcademyEnabledFeatures,
   hashPassword,
 } from '../auth';
-import { adminAuth } from '../../src/lib/firebase-admin';
 import { normalizeFeatureKeys, SCHOOL_FEATURES_CATALOG } from '../../src/utils/featureFlags';
 
 const TEMP_PASS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -693,13 +692,6 @@ superAdminRouter.post('/users/:userId/reset-password', async (req: Authenticated
   userRec.password_hash = hashPassword(tempPassword);
   userRec.must_change_password = true;
   userRec.updated_at = now;
-
-  // Best-effort sync for educators who originally authenticated via Firebase Email/Password
-  try {
-    await adminAuth.updateUser(userRec.id, { password: tempPassword });
-  } catch {
-    // Non-Firebase or local-DB-only accounts authenticate cleanly via bcrypt password_hash
-  }
 
   const role: 'TEACHER' | 'STUDENT' = teacherRec
     ? 'TEACHER'

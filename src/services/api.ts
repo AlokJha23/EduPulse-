@@ -169,17 +169,39 @@ async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: bool
   return data as T;
 }
 
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: init?.signal || controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const api = {
   // Authentication & Session
   async teacherLogin(identifier: string, password?: string): Promise<AuthResponse> {
     try {
-      const res = await fetch(`${API_BASE}/auth/teacher/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password }),
-      });
-      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
-    } catch (err) {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/auth/teacher/login`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, password }),
+        },
+        15000
+      );
+      const data = await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+      OfflineStorageEngine.upsertAuthenticatedSnapshot(data, password);
+      return data;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Sign-in request timed out. Please check your connection and try again.');
+      }
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.login(identifier, password) as AuthResponse;
     }
@@ -187,11 +209,15 @@ export const api = {
 
   async verifyTeacherPasscode(passcode: string): Promise<{ valid: boolean; academy_name?: string; academy_code?: string; academy_logo?: string; error?: string }> {
     try {
-      const res = await fetch(`${API_BASE}/auth/verify-teacher-passcode`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode }),
-      });
+      const res = await fetchWithTimeout(
+        `${API_BASE}/auth/verify-teacher-passcode`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ passcode }),
+        },
+        12000
+      );
       return await handleResponse<{ valid: boolean; academy_name?: string; academy_code?: string; academy_logo?: string; error?: string }>(res);
     } catch (err: any) {
       if (!shouldUseOfflineFallback(err)) throw err;
@@ -206,13 +232,22 @@ export const api = {
 
   async teacherSignup(payload: any): Promise<AuthResponse> {
     try {
-      const res = await fetch(`${API_BASE}/auth/teacher/signup`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
-    } catch (err) {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/auth/teacher/signup`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        18000
+      );
+      const data = await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+      OfflineStorageEngine.upsertAuthenticatedSnapshot(data, payload?.password);
+      return data;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Signup request timed out. Please try again.');
+      }
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.teacherSignup(payload) as AuthResponse;
     }
@@ -220,13 +255,22 @@ export const api = {
 
   async studentLogin(identifier: string, password?: string): Promise<AuthResponse> {
     try {
-      const res = await fetch(`${API_BASE}/auth/student/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password }),
-      });
-      return await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
-    } catch (err) {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/auth/student/login`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, password }),
+        },
+        15000
+      );
+      const data = await handleResponse<AuthResponse>(res, { isAuthAttempt: true });
+      OfflineStorageEngine.upsertAuthenticatedSnapshot(data, password);
+      return data;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Student sign-in timed out. Please check your connection and try again.');
+      }
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.login(identifier, password) as AuthResponse;
     }
@@ -238,11 +282,15 @@ export const api = {
     confirm_password?: string;
   }) {
     try {
-      const res = await fetch(`${API_BASE}/auth/change-password`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
+      const res = await fetchWithTimeout(
+        `${API_BASE}/auth/change-password`,
+        {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        },
+        15000
+      );
       return await handleResponse<{ success: boolean; message: string }>(res);
     } catch (err) {
       if (!shouldUseOfflineFallback(err)) throw err;
@@ -255,9 +303,16 @@ export const api = {
       throw new HttpError('Authentication required. No token provided.', 401);
     }
     try {
-      return await fetchJsonWithRetry<any>(`${API_BASE}/auth/me`, {
-        headers: getHeaders(),
-      });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      try {
+        return await fetchJsonWithRetry<any>(`${API_BASE}/auth/me`, {
+          headers: getHeaders(),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.getMe();
@@ -435,7 +490,9 @@ export const api = {
         const res = await fetch(`${API_BASE}/teacher/classes`, {
           headers: getHeaders(),
         });
-        return await handleResponse<ClassGroup[]>(res);
+        const data = await handleResponse<ClassGroup[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('classes', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getClasses();
@@ -489,7 +546,11 @@ export const api = {
         const res = await fetch(`${API_BASE}/teacher/students${qs}`, {
           headers: getHeaders(),
         });
-        return await handleResponse<StudentProfile[]>(res);
+        const data = await handleResponse<StudentProfile[]>(res);
+        if (!params?.search && !params?.class_name && !params?.section && !params?.status) {
+          OfflineStorageEngine.syncCollectionFromServer('students', data);
+        }
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getStudents(params);
@@ -611,7 +672,11 @@ export const api = {
         const res = await fetch(`${API_BASE}/teacher/materials${qs}`, {
           headers: getHeaders(),
         });
-        return await handleResponse<StudyMaterial[]>(res);
+        const data = await handleResponse<StudyMaterial[]>(res);
+        if (!params?.search && !params?.subject && !params?.class_name) {
+          OfflineStorageEngine.syncCollectionFromServer('materials', data);
+        }
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMaterials(params);
@@ -715,7 +780,9 @@ export const api = {
         const res = await fetch(`${API_BASE}/teacher/tests`, {
           headers: getHeaders(),
         });
-        return await handleResponse<Test[]>(res);
+        const data = await handleResponse<Test[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('tests', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTests();
@@ -767,7 +834,11 @@ export const api = {
         const res = await fetch(`${API_BASE}/teacher/marks${qs}`, {
           headers: getHeaders(),
         });
-        return await handleResponse<AcademicMarkEntry[]>(res);
+        const data = await handleResponse<AcademicMarkEntry[]>(res);
+        if (!params?.class_name && !params?.subject && !params?.student_id) {
+          OfflineStorageEngine.syncCollectionFromServer('marks', data);
+        }
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMarks(params);
@@ -1079,7 +1150,7 @@ export const api = {
       return await handleResponse<any>(res);
     },
 
-    // Gated Module 3: Question Bank & AI Test Generator
+    // Gated Module 3: Question Bank & Smart Test Generator (100% API-Free)
     async getQuestionBank(params?: {
       subject?: string;
       chapter?: string;
@@ -1087,28 +1158,43 @@ export const api = {
       class_name?: string;
       search?: string;
     }) {
-      const qs = buildQueryString(params);
-      const res = await fetch(`${API_BASE}/teacher/question-bank${qs}`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const qs = buildQueryString(params);
+        const res = await fetch(`${API_BASE}/teacher/question-bank${qs}`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any[]>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getQuestionBank(params);
+      }
     },
 
     async addQuestionBankItems(payload: any | any[]) {
-      const res = await fetch(`${API_BASE}/teacher/question-bank`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(Array.isArray(payload) ? { items: payload } : payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await fetch(`${API_BASE}/teacher/question-bank`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(Array.isArray(payload) ? { items: payload } : payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.addQuestionBankItems(payload);
+      }
     },
 
     async deleteQuestionBankItem(id: string) {
-      const res = await fetch(`${API_BASE}/teacher/question-bank/${id}`, {
-        method: 'DELETE',
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await fetch(`${API_BASE}/teacher/question-bank/${id}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteQuestionBankItem(id);
+      }
     },
 
     async aiGenerateTestQuestions(payload: {
@@ -1121,12 +1207,17 @@ export const api = {
       negative_marks?: number;
       save_to_bank?: boolean;
     }) {
-      const res = await fetch(`${API_BASE}/teacher/tests/ai-generate`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<{ questions: any[]; saved_to_bank_count?: number }>(res);
+      try {
+        const res = await fetch(`${API_BASE}/teacher/tests/ai-generate`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<{ questions: any[]; saved_to_bank_count?: number }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.aiGenerateTestQuestions(payload);
+      }
     },
 
     // Gated Module 4: Student Leave & PTM Management
@@ -1502,11 +1593,14 @@ export const api = {
       visitorStatus?: string;
     }): Promise<void> {
       try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
         await fetch(`${API_BASE}/chatbot/open`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
-        });
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timer));
       } catch {
         // Silent background telemetry ignore
       }
@@ -1519,12 +1613,19 @@ export const api = {
       phone?: string;
       status?: string;
     }): Promise<{ success: boolean; contact: any }> {
-      const res = await fetch(`${API_BASE}/chatbot/contact`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<{ success: boolean; contact: any }>(res);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(`${API_BASE}/chatbot/contact`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        return await handleResponse<{ success: boolean; contact: any }>(res);
+      } finally {
+        clearTimeout(timer);
+      }
     },
 
     async sendMessage(payload: {
@@ -1536,12 +1637,27 @@ export const api = {
       visitorPhone?: string;
       visitorStatus?: string;
     }): Promise<{ reply: string; timestamp: string }> {
-      const res = await fetch(`${API_BASE}/chatbot/message`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<{ reply: string; timestamp: string }>(res);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 28000);
+      try {
+        const res = await fetch(`${API_BASE}/chatbot/message`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        return await handleResponse<{ reply: string; timestamp: string }>(res);
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          throw new Error('Assistant took too long to respond. Please tap Retry.');
+        }
+        if (err instanceof HttpError && err.message.includes('Invalid response format')) {
+          throw new Error('Chat server is unreachable on this URL right now. Please try again in a moment.');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
     },
   },
 

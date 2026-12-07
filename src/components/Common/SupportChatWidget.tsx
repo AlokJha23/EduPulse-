@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { generateSmartChatbotReply } from '../../utils/smartChatbotEngine';
 
 interface ChatMessage {
   id: string;
@@ -394,21 +395,44 @@ export const SupportChatWidget: React.FC = () => {
     setIsSending(true);
 
     try {
-      const res = await api.chatbot.sendMessage({
-        sessionId,
-        message: textToSend,
-        history: historyPayload,
-        visitorName: contact.name || user?.name,
-        visitorEmail: contact.email || user?.email,
-        visitorPhone: contact.phone || user?.phone,
-        visitorStatus: contact.status || effectiveRole,
-      });
+      let replyText = '';
+      let replyTimestamp = new Date().toISOString();
+
+      try {
+        const res = await api.chatbot.sendMessage({
+          sessionId,
+          message: textToSend,
+          history: historyPayload,
+          visitorName: contact.name || user?.name,
+          visitorEmail: contact.email || user?.email,
+          visitorPhone: contact.phone || user?.phone,
+          visitorStatus: contact.status || effectiveRole,
+        });
+        replyText = res.reply;
+        replyTimestamp = res.timestamp || replyTimestamp;
+      } catch {
+        // Built-in local fallback so chatbot keeps working 100% offline / without backend API
+        replyText = generateSmartChatbotReply({
+          message: textToSend,
+          history: historyPayload,
+          context: {
+            role: effectiveRole || undefined,
+            name: contact.name || user?.name || undefined,
+            academyName: schoolName,
+            academyCode: teacher?.academy_code || student?.academy_code,
+            principalName: teacher?.school_profile?.principal_name,
+            vicePrincipalName: teacher?.school_profile?.vice_principal_name,
+            className: student ? [student.class_name, student.section].filter(Boolean).join(' - ') : undefined,
+            visitorStatus: contact.status || effectiveRole || undefined,
+          },
+        });
+      }
 
       const assistantMsg: ChatMessage = {
         id: `ast-${Date.now()}`,
         role: 'assistant',
-        text: res.reply,
-        timestamp: res.timestamp || new Date().toISOString(),
+        text: replyText,
+        timestamp: replyTimestamp,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -445,23 +469,29 @@ export const SupportChatWidget: React.FC = () => {
         phone: contact.phone.trim(),
         status: contact.status.trim() || 'Visitor',
       });
-      const updated = { ...contact, submitted: true };
-      setContact(updated);
-      try {
-        localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      setContactSuccess('Thank you! Starting your chat...');
-      setTimeout(() => {
-        setContactSuccess(null);
-        setActiveTab('chat');
-      }, 450);
     } catch (err: any) {
-      setContactError(err?.message || 'Could not save details. Please try again.');
-    } finally {
-      setContactSaving(false);
+      // Only block on explicit client validation errors (400); otherwise let chat proceed seamlessly
+      if (err?.status === 400) {
+        setContactError(err?.message || 'Please check your contact details.');
+        setContactSaving(false);
+        return;
+      }
+      console.warn('Contact sync deferred:', err?.message || err);
     }
+
+    const updated = { ...contact, submitted: true };
+    setContact(updated);
+    try {
+      localStorage.setItem(CONTACT_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+    setContactSuccess('Thank you! Starting your chat...');
+    setContactSaving(false);
+    setTimeout(() => {
+      setContactSuccess(null);
+      setActiveTab('chat');
+    }, 350);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

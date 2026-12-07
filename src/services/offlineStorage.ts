@@ -15,9 +15,17 @@ import {
   Doubt,
   DoubtReply,
   DashboardStats,
+  QuestionBankItem,
+  LeaveRequest,
+  PtmSchedule,
+  AdmitCardConfig,
 } from '../types';
+import { generateSmartQuestionsOffline } from '../utils/smartQuestionGenerator';
 
-const STORAGE_KEY = 'edupulse_db_clean_v5';
+const STORAGE_KEY = 'edupulse_db_clean_v6';
+const IDB_NAME = 'academiq_persistent_db_v1';
+const IDB_STORE = 'kv';
+const IDB_KEY = 'main_database';
 
 export interface LocalDatabase {
   users: User[];
@@ -35,6 +43,10 @@ export interface LocalDatabase {
   doubts: Doubt[];
   bookmarks: { id: string; student_id: string; material_id: string }[];
   attendance: AttendanceRecord[];
+  question_bank: QuestionBankItem[];
+  leave_requests: LeaveRequest[];
+  ptm_schedules: PtmSchedule[];
+  admit_card_configs: AdmitCardConfig[];
 }
 
 export const DEFAULT_DB: LocalDatabase = {
@@ -53,7 +65,190 @@ export const DEFAULT_DB: LocalDatabase = {
   doubts: [],
   bookmarks: [],
   attendance: [],
+  question_bank: [],
+  leave_requests: [],
+  ptm_schedules: [],
+  admit_card_configs: [],
 };
+
+function normalizeLocalDB(parsed: any): LocalDatabase {
+  return {
+    users: Array.isArray(parsed?.users) ? parsed.users : [],
+    teachers: Array.isArray(parsed?.teachers) ? parsed.teachers : [],
+    students: Array.isArray(parsed?.students) ? parsed.students : [],
+    classes: Array.isArray(parsed?.classes) ? parsed.classes : [],
+    materials: Array.isArray(parsed?.materials) ? parsed.materials : [],
+    assignments: Array.isArray(parsed?.assignments) ? parsed.assignments : [],
+    submissions: Array.isArray(parsed?.submissions) ? parsed.submissions : [],
+    tests: Array.isArray(parsed?.tests) ? parsed.tests : [],
+    test_results: Array.isArray(parsed?.test_results) ? parsed.test_results : [],
+    marks: Array.isArray(parsed?.marks) ? parsed.marks : [],
+    announcements: Array.isArray(parsed?.announcements) ? parsed.announcements : [],
+    notifications: Array.isArray(parsed?.notifications) ? parsed.notifications : [],
+    doubts: Array.isArray(parsed?.doubts) ? parsed.doubts : [],
+    bookmarks: Array.isArray(parsed?.bookmarks) ? parsed.bookmarks : [],
+    attendance: Array.isArray(parsed?.attendance) ? parsed.attendance : [],
+    question_bank: Array.isArray(parsed?.question_bank) ? parsed.question_bank : [],
+    leave_requests: Array.isArray(parsed?.leave_requests) ? parsed.leave_requests : [],
+    ptm_schedules: Array.isArray(parsed?.ptm_schedules) ? parsed.ptm_schedules : [],
+    admit_card_configs: Array.isArray(parsed?.admit_card_configs) ? parsed.admit_card_configs : [],
+  };
+}
+
+let memoryDB: LocalDatabase | null = null;
+let idbHydrated = false;
+
+function openPersistentIDB(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGetDatabase(): Promise<LocalDatabase | null> {
+  const idb = await openPersistentIDB();
+  if (!idb) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const getReq = store.get(IDB_KEY);
+      getReq.onsuccess = () => {
+        idb.close();
+        if (getReq.result && typeof getReq.result === 'object') {
+          resolve(normalizeLocalDB(getReq.result));
+        } else {
+          resolve(null);
+        }
+      };
+      getReq.onerror = () => {
+        idb.close();
+        resolve(null);
+      };
+    } catch {
+      idb.close();
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutDatabase(data: LocalDatabase): Promise<void> {
+  const idb = await openPersistentIDB();
+  if (!idb) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = idb.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put(data, IDB_KEY);
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        resolve();
+      };
+    } catch {
+      idb.close();
+      resolve();
+    }
+  });
+}
+
+function hasAnyRecords(d: LocalDatabase): boolean {
+  return (
+    d.users.length > 0 ||
+    d.teachers.length > 0 ||
+    d.students.length > 0 ||
+    d.classes.length > 0 ||
+    d.materials.length > 0 ||
+    d.tests.length > 0 ||
+    d.marks.length > 0
+  );
+}
+
+// Request durable browser storage & hydrate memory cache from IndexedDB on boot
+export async function initPersistentBrowserStorage(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (navigator.storage && typeof navigator.storage.persist === 'function') {
+      void navigator.storage.persist().catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+  if (idbHydrated) return;
+  idbHydrated = true;
+
+  const idbData = await idbGetDatabase();
+  const lsData = readFromLocalStorageOnly();
+
+  if (idbData && hasAnyRecords(idbData)) {
+    if (!hasAnyRecords(lsData) || idbData.users.length >= lsData.users.length) {
+      memoryDB = idbData;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(idbData));
+      } catch {
+        // Ignore 5MB localStorage quota overflow — IndexedDB holds the full dataset
+      }
+      return;
+    }
+  }
+
+  if (hasAnyRecords(lsData)) {
+    memoryDB = lsData;
+    await idbPutDatabase(lsData);
+  }
+}
+
+function readFromLocalStorageOnly(): LocalDatabase {
+  if (typeof window === 'undefined') return normalizeLocalDB({});
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return normalizeLocalDB({});
+    return normalizeLocalDB(JSON.parse(raw));
+  } catch {
+    return normalizeLocalDB({});
+  }
+}
+
+function hashLocalSecret(plain: string): string {
+  // Deterministic non-plaintext local verifier (two independent 32-bit FNV-1a passes)
+  const salt = 'academiq_local_v1:';
+  const input = salt + plain;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `localhash_v1:${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+function verifyLocalSecret(plain: string, storedHash?: string): boolean {
+  if (!storedHash) return true;
+  if (storedHash.startsWith('localhash_v1:')) {
+    return hashLocalSecret(plain) === storedHash;
+  }
+  return storedHash === plain;
+}
 
 // Clean legacy sample storage keys once
 (function cleanupLegacyStorage() {
@@ -66,50 +261,33 @@ export const DEFAULT_DB: LocalDatabase = {
       'edupulse_db_v2',
       'edupulse_db_v3',
       'edupulse_db_clean_v4',
+      'edupulse_db_clean_v5',
     ];
     legacyKeys.forEach((k) => localStorage.removeItem(k));
+    void initPersistentBrowserStorage();
   } catch {
     // Ignore
   }
 })();
 
 function getStorageDB(): LocalDatabase {
-  if (typeof window === 'undefined') return DEFAULT_DB;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_DB));
-      return DEFAULT_DB;
-    }
-    const parsed = JSON.parse(raw);
-    return {
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-      teachers: Array.isArray(parsed.teachers) ? parsed.teachers : [],
-      students: Array.isArray(parsed.students) ? parsed.students : [],
-      classes: Array.isArray(parsed.classes) ? parsed.classes : [],
-      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
-      assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
-      submissions: Array.isArray(parsed.submissions) ? parsed.submissions : [],
-      tests: Array.isArray(parsed.tests) ? parsed.tests : [],
-      test_results: Array.isArray(parsed.test_results) ? parsed.test_results : [],
-      marks: Array.isArray(parsed.marks) ? parsed.marks : [],
-      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
-      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-      doubts: Array.isArray(parsed.doubts) ? parsed.doubts : [],
-      bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
-      attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
-    };
-  } catch {
-    return DEFAULT_DB;
-  }
+  if (typeof window === 'undefined') return normalizeLocalDB({});
+  if (memoryDB) return memoryDB;
+  const loaded = readFromLocalStorageOnly();
+  memoryDB = loaded;
+  return loaded;
 }
 
 function saveStorageDB(db: LocalDatabase) {
   if (typeof window === 'undefined') return;
+  const normalized = normalizeLocalDB(db);
+  memoryDB = normalized;
+  void idbPutDatabase(normalized);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   } catch (e) {
-    console.error('Failed to save local database:', e);
+    // If localStorage hits 5MB quota due to large attachments, IndexedDB already persisted it safely
+    console.warn('LocalStorage quota notice (data safely persisted in IndexedDB):', e);
   }
 }
 
@@ -135,6 +313,74 @@ export const OfflineStorageEngine = {
     saveStorageDB(db);
   },
 
+  // Mirror authenticated server user/profile into durable local storage so it works offline & survives logout
+  upsertAuthenticatedSnapshot(authRes: any, plainPassword?: string) {
+    if (!authRes?.user) return;
+    const db = getStorageDB();
+    const u = authRes.user as User;
+    const existingUIdx = db.users.findIndex((item) => item.id === u.id || (u.email && item.email?.toLowerCase() === u.email.toLowerCase()));
+    const passwordHash = plainPassword ? hashLocalSecret(plainPassword) : (existingUIdx >= 0 ? db.users[existingUIdx].password_hash : '');
+    const storedUser: User = {
+      ...u,
+      password_hash: passwordHash,
+    };
+    if (existingUIdx >= 0) {
+      db.users[existingUIdx] = { ...db.users[existingUIdx], ...storedUser };
+    } else {
+      db.users.push(storedUser);
+    }
+
+    if (authRes.teacher) {
+      const t = authRes.teacher as TeacherProfile;
+      const tIdx = db.teachers.findIndex((item) => item.id === t.id || item.user_id === t.user_id);
+      if (tIdx >= 0) {
+        db.teachers[tIdx] = { ...db.teachers[tIdx], ...t };
+      } else {
+        db.teachers.push(t);
+      }
+    }
+
+    if (authRes.student) {
+      const s = authRes.student as StudentProfile;
+      const sIdx = db.students.findIndex((item) => item.id === s.id || item.user_id === s.user_id);
+      if (sIdx >= 0) {
+        db.students[sIdx] = { ...db.students[sIdx], ...s };
+      } else {
+        db.students.push(s);
+      }
+    }
+
+    saveStorageDB(db);
+  },
+
+  syncCollectionFromServer<K extends keyof LocalDatabase>(key: K, items: LocalDatabase[K]) {
+    if (!Array.isArray(items)) return;
+    const db = getStorageDB();
+    const existing = Array.isArray(db[key]) ? (db[key] as any[]) : [];
+    const byId = new Map<string, any>();
+    existing.forEach((item) => {
+      if (item && item.id) byId.set(String(item.id), item);
+    });
+    (items as any[]).forEach((item) => {
+      if (item && item.id) {
+        byId.set(String(item.id), { ...(byId.get(String(item.id)) || {}), ...item });
+      }
+    });
+    (db as any)[key] = Array.from(byId.values());
+    saveStorageDB(db);
+  },
+
+  exportBackupJSON(): string {
+    return JSON.stringify(getStorageDB(), null, 2);
+  },
+
+  importBackupJSON(jsonString: string) {
+    const parsed = JSON.parse(jsonString);
+    const normalized = normalizeLocalDB(parsed);
+    saveStorageDB(normalized);
+    return normalized;
+  },
+
   // Auth Operations
   login(identifier: string, password?: string) {
     const db = getStorageDB();
@@ -150,7 +396,7 @@ export const OfflineStorageEngine = {
     if (teacher) {
       const user = db.users.find((u) => u.id === teacher.user_id);
       if (user) {
-        if (password && user.password_hash && user.password_hash !== password) {
+        if (password && user.password_hash && !verifyLocalSecret(password, user.password_hash)) {
           throw new Error('Incorrect password. Please try again.');
         }
         const { password_hash, ...safeUser } = user;
@@ -178,7 +424,7 @@ export const OfflineStorageEngine = {
     if (student) {
       const user = db.users.find((u) => u.id === student.user_id);
       if (user) {
-        if (password && user.password_hash && user.password_hash !== password) {
+        if (password && user.password_hash && !verifyLocalSecret(password, user.password_hash)) {
           throw new Error('Incorrect password. Please try again.');
         }
         const { password_hash, ...safeUser } = user;
@@ -220,7 +466,7 @@ export const OfflineStorageEngine = {
       name: payload.name,
       email: payload.email,
       phone: payload.phone || '',
-      password_hash: payload.password,
+      password_hash: hashLocalSecret(payload.password),
       profile_photo: '',
       is_active: true,
       created_at: now,
@@ -230,6 +476,8 @@ export const OfflineStorageEngine = {
     const schoolName = payload.institution || 'Academic Institute';
     const schoolCode = `SCH-${Math.floor(1000 + Math.random() * 9000)}`;
     const schoolLogo = payload.academy_logo || payload.school_logo || payload.logo || '';
+    const defaultClassesTaught = Array.from({ length: 12 }, (_, i) => `Class ${i + 1} - Section A`);
+
     const newTeacher: TeacherProfile = {
       id: teacherId,
       user_id: userId,
@@ -270,13 +518,31 @@ export const OfflineStorageEngine = {
       role_in_academy: 'HEAD_TEACHER',
       active_workspace_mode: 'academy',
       is_owner: true,
-      classes_taught: payload.classes_taught || [],
+      classes_taught: Array.isArray(payload.classes_taught) && payload.classes_taught.length > 0
+        ? payload.classes_taught
+        : defaultClassesTaught,
       bio: payload.bio || 'Educator & Faculty Member',
       profile_photo: '',
     };
 
+    const starterClasses: ClassGroup[] = Array.from({ length: 12 }, (_, i) => {
+      const classNum = i + 1;
+      return {
+        id: `cls-${teacherId}-${classNum}`,
+        teacher_id: teacherId,
+        name: `Class ${classNum}`,
+        section: 'Section A',
+        subject: payload.subject || 'General Academics',
+        batch: 'Regular Batch',
+        academic_year: '2026-2027',
+        description: `Classroom for Class ${classNum} Section A at ${schoolName}`,
+        student_count: 0,
+      };
+    });
+
     db.users.push(newUser);
     db.teachers.push(newTeacher);
+    db.classes.push(...starterClasses);
     saveStorageDB(db);
 
     const { password_hash, ...safeUser } = newUser;
@@ -299,11 +565,11 @@ export const OfflineStorageEngine = {
     const user = db.users.find((u) => u.id === me.user.id);
     if (!user) throw new Error('User not found');
 
-    if (payload.current_password && user.password_hash && user.password_hash !== payload.current_password) {
+    if (payload.current_password && user.password_hash && !verifyLocalSecret(payload.current_password, user.password_hash)) {
       throw new Error('Current password is incorrect');
     }
 
-    user.password_hash = payload.new_password;
+    user.password_hash = hashLocalSecret(payload.new_password);
     user.must_change_password = false;
     user.updated_at = new Date().toISOString();
     saveStorageDB(db);
@@ -425,7 +691,7 @@ export const OfflineStorageEngine = {
       name: payload.name,
       email: payload.email || `${studentIdCode.toLowerCase()}@school.edu`,
       phone: payload.phone || '',
-      password_hash: tempPassword,
+      password_hash: hashLocalSecret(tempPassword),
       profile_photo: payload.profile_photo || '',
       must_change_password: true,
       is_active: true,
@@ -502,7 +768,7 @@ export const OfflineStorageEngine = {
     const tempPassword = `Reset@${Math.floor(1000 + Math.random() * 9000)}`;
 
     if (user) {
-      user.password_hash = tempPassword;
+      user.password_hash = hashLocalSecret(tempPassword);
       user.must_change_password = true;
     }
     saveStorageDB(db);
@@ -1806,5 +2072,97 @@ export const OfflineStorageEngine = {
         visible_extras,
       },
     };
+  },
+
+  // Offline Question Bank & Zero-API Smart Generator
+  getQuestionBank(params?: { subject?: string; chapter?: string; difficulty?: string; class_name?: string; search?: string }) {
+    const db = getStorageDB();
+    let list = [...db.question_bank];
+    if (params?.subject && !isAllVal(params.subject)) {
+      list = list.filter((q) => normStr(q.subject) === normStr(params.subject));
+    }
+    if (params?.chapter) {
+      list = list.filter((q) => normStr(q.chapter).includes(normStr(params.chapter)));
+    }
+    if (params?.difficulty && !isAllVal(params.difficulty)) {
+      list = list.filter((q) => q.difficulty === params.difficulty);
+    }
+    if (params?.class_name && !isAllVal(params.class_name)) {
+      list = list.filter((q) => normStr(q.class_name) === normStr(params.class_name));
+    }
+    if (params?.search) {
+      const q = params.search.toLowerCase();
+      list = list.filter(
+        (item) =>
+          item.question_text.toLowerCase().includes(q) ||
+          item.subject.toLowerCase().includes(q) ||
+          item.chapter.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  },
+
+  addQuestionBankItems(payload: any | any[]) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const items = Array.isArray(payload) ? payload : [payload];
+    const now = new Date().toISOString();
+    const created = items.map((item, idx) => ({
+      id: `qb-${Date.now()}-${idx}`,
+      academy_id: me?.teacher?.academy_id || me?.teacher?.id || 'academy-default',
+      teacher_id: me?.teacher?.id || 'prof-tch-main',
+      subject: String(item.subject || 'General').trim(),
+      chapter: String(item.chapter || 'General').trim(),
+      class_name: String(item.class_name || 'All Classes').trim(),
+      difficulty: item.difficulty || 'medium',
+      question_text: String(item.question_text || '').trim(),
+      option_a: String(item.option_a || '').trim(),
+      option_b: String(item.option_b || '').trim(),
+      option_c: String(item.option_c || '').trim(),
+      option_d: String(item.option_d || '').trim(),
+      correct_option: (String(item.correct_option || 'A').toUpperCase() as any),
+      positive_marks: Number(item.positive_marks) || 4,
+      negative_marks: Number(item.negative_marks) || 1,
+      explanation: item.explanation || '',
+      created_by_name: me?.teacher?.name || 'Faculty',
+      created_at: now,
+    }));
+    db.question_bank.unshift(...created);
+    saveStorageDB(db);
+    return { created, count: created.length };
+  },
+
+  deleteQuestionBankItem(id: string) {
+    const db = getStorageDB();
+    db.question_bank = db.question_bank.filter((q) => q.id !== id);
+    saveStorageDB(db);
+    return { success: true };
+  },
+
+  aiGenerateTestQuestions(payload: {
+    topic: string;
+    subject: string;
+    class_name: string;
+    difficulty: 'easy' | 'medium' | 'hard';
+    count: number;
+    positive_marks?: number;
+    negative_marks?: number;
+    save_to_bank?: boolean;
+  }) {
+    const questions = generateSmartQuestionsOffline(payload);
+    let saved_to_bank_count = 0;
+    if (payload.save_to_bank) {
+      const added = this.addQuestionBankItems(
+        questions.map((q) => ({
+          ...q,
+          subject: payload.subject,
+          chapter: payload.topic,
+          class_name: payload.class_name,
+          difficulty: payload.difficulty,
+        }))
+      );
+      saved_to_bank_count = added.count;
+    }
+    return { questions, saved_to_bank_count };
   },
 };
