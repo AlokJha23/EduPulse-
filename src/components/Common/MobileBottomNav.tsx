@@ -10,6 +10,7 @@ import {
   Award,
   Menu,
   ShieldCheck,
+  MessagesSquare,
 } from 'lucide-react';
 import { isSuperAdminUser } from '../../utils/rbac';
 
@@ -55,7 +56,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       <nav
         id="teacher-mobile-bottom-nav"
         aria-label="Teacher Mobile Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1 py-1.5 flex items-center justify-around shadow-lg select-none"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass-nav border-t px-1 py-1.5 flex items-center justify-around select-none"
       >
         <button
           id="btn-mobile-overview"
@@ -147,7 +148,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     <nav
       id="student-mobile-bottom-nav"
       aria-label="Student Mobile Navigation"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1 py-1.5 flex items-center justify-around shadow-lg select-none"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-30 glass-nav border-t px-1 py-1.5 flex items-center justify-around select-none"
     >
       <button
         id="btn-student-mobile-home"
@@ -164,17 +165,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       </button>
 
       <button
-        id="btn-student-mobile-notes"
+        id="btn-student-mobile-community"
         type="button"
-        onClick={() => handleSelect('notes')}
+        onClick={() => handleSelect('community')}
         className={`flex-1 flex flex-col items-center py-1.5 px-1 rounded-xl text-[10px] transition-all cursor-pointer ${
-          active === 'notes'
+          active === 'community'
             ? 'text-emerald-600 font-bold bg-emerald-50/70 scale-105'
             : 'text-slate-500 hover:text-slate-900 active:scale-95'
         }`}
       >
-        <BookOpen className="w-5 h-5 mb-0.5" />
-        <span>Notes</span>
+        <MessagesSquare className="w-5 h-5 mb-0.5" />
+        <span>Community</span>
       </button>
 
       <button

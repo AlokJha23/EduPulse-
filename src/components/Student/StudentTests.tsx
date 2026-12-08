@@ -766,10 +766,10 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
 
       {/* CBT RESULT & SCORECARD ANALYTICS MODAL (PW / Allen Style) */}
       {testResult && reviewTest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4 overflow-y-auto">
+          <div className="w-full max-w-4xl glass-modal rounded-3xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in">
             {/* Scorecard Header */}
-            <div className="p-4 sm:p-6 border-b border-slate-200 bg-gradient-to-r from-indigo-900 to-slate-900 text-white flex items-start justify-between">
+            <div className="p-4 sm:p-6 border-b border-white/15 glass-hero-teacher text-white flex items-start justify-between">
               <div>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   Examination Result & Rank Analysis

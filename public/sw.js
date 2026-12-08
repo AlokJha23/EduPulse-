@@ -1,5 +1,7 @@
-const CACHE_NAME = 'academiq-v2';
+const CACHE_NAME = 'academiq-glass-v6';
 const PRECACHE_ASSETS = [
+  '/',
+  '/index.html',
   '/manifest.json',
   '/icon.svg',
   '/logo.png',
@@ -25,6 +27,10 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function getCachedShell() {
+  return (await caches.match('/index.html')) || (await caches.match('/'));
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   let url;
@@ -39,28 +45,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // NEVER intercept API requests, Firebase Auth handlers, or Google verification files
+  // NEVER intercept API requests or Google verification files
   if (
     url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/__/auth/') ||
     url.pathname.startsWith('/google')
   ) {
     return;
   }
 
-  // Navigation requests (HTML SPA): Network-first, cache fallback only when offline
+  // Navigation requests (HTML SPA): Network-first, cache fallback when offline or host unpublished (403/404/5xx)
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((networkResponse) => {
+        .then(async (networkResponse) => {
           if (networkResponse && networkResponse.ok) {
             const copy = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => Promise.all([cache.put('/index.html', copy.clone()), cache.put('/', copy)]))
+              .catch(() => {});
+            return networkResponse;
           }
-          return networkResponse;
+          const cached = await getCachedShell();
+          return cached || networkResponse;
         })
         .catch(async () => {
-          const cached = (await caches.match('/index.html')) || (await caches.match('/'));
+          const cached = await getCachedShell();
           return (
             cached ||
             new Response('Offline - Please reconnect and refresh.', {
@@ -73,15 +83,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: Network-first with cache fallback so deployments take effect immediately
+  // Static assets: Network-first with cache fallback when offline or host unpublished (403/404/5xx)
   event.respondWith(
     fetch(request)
-      .then((networkResponse) => {
+      .then(async (networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const copy = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          return networkResponse;
         }
-        return networkResponse;
+        const cached = await caches.match(request);
+        return cached || networkResponse;
       })
       .catch(async () => {
         const cached = await caches.match(request);

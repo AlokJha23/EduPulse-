@@ -23,8 +23,8 @@
     }
   ],
   "start_url": "/",
-  "background_color": "#0f172a",
-  "theme_color": "#4338ca",
+  "background_color": "#18131e",
+  "theme_color": "#8e3862",
   "display": "standalone",
   "orientation": "portrait-primary",
   "scope": "/"

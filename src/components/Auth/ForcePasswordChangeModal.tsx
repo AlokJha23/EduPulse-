@@ -51,8 +51,8 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
   };
 
   return (
-    <div id="force-password-modal-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-xs p-4">
-      <div id="force-password-modal-card" className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden relative animate-in fade-in zoom-in-95 duration-150">
+    <div id="force-password-modal-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4">
+      <div id="force-password-modal-card" className="w-full max-w-md glass-modal rounded-3xl overflow-hidden relative animate-in fade-in zoom-in-95 duration-150">
         {/* Top Header with Close Button */}
         <div className="bg-gradient-to-r from-amber-600 to-orange-600 p-6 text-white text-center relative">
           <button

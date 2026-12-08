@@ -1,7 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { AdmitCardScheduleRow } from '../types';
+import { hexToRgbTuple } from './schoolBranding';
 
-async function loadImageAsPngDataUrl(src?: string): Promise<string | null> {
+async function loadImageAsPngDataUrl(src?: string, preserveAlpha = false): Promise<string | null> {
   if (!src || typeof window === 'undefined') return null;
   if (src.startsWith('data:image/png')) return src;
   return new Promise<string | null>((resolve) => {
@@ -9,7 +10,7 @@ async function loadImageAsPngDataUrl(src?: string): Promise<string | null> {
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const size = 140;
+        const size = preserveAlpha ? 220 : 140;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -18,9 +19,14 @@ async function loadImageAsPngDataUrl(src?: string): Promise<string | null> {
           resolve(null);
           return;
         }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, size, size);
-        const scale = Math.min((size - 8) / (img.width || size), (size - 8) / (img.height || size));
+        if (!preserveAlpha) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, size, size);
+        } else {
+          ctx.clearRect(0, 0, size, size);
+        }
+        const pad = preserveAlpha ? 4 : 8;
+        const scale = Math.min((size - pad) / (img.width || size), (size - pad) / (img.height || size));
         const w = (img.width || size) * scale;
         const h = (img.height || size) * scale;
         ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
@@ -32,6 +38,15 @@ async function loadImageAsPngDataUrl(src?: string): Promise<string | null> {
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+function drawDocumentWatermark(doc: jsPDF, watermarkText?: string) {
+  const txt = (watermarkText || '').trim().toUpperCase();
+  if (!txt) return;
+  doc.setTextColor(238, 236, 242);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(34);
+  doc.text(txt.slice(0, 28), 105, 165, { align: 'center', angle: 35 } as any);
 }
 
 function drawVerificationMatrix(doc: jsPDF, seed: string, x: number, y: number, size: number) {
@@ -81,6 +96,10 @@ export interface SchoolBrandInfo {
   principal_name?: string;
   contact_phone?: string;
   address?: string;
+  branding_accent_color?: string;
+  principal_signature_png?: string;
+  official_stamp_png?: string;
+  watermark_text?: string;
 }
 
 export async function generateStudentIdCardsPDF(
@@ -89,7 +108,12 @@ export async function generateStudentIdCardsPDF(
 ) {
   if (!students.length) return;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoPng = await loadImageAsPngDataUrl(school.academy_logo);
+  const [logoPng, stampPng, sigPng] = await Promise.all([
+    loadImageAsPngDataUrl(school.academy_logo, false),
+    loadImageAsPngDataUrl(school.official_stamp_png, true),
+    loadImageAsPngDataUrl(school.principal_signature_png, true),
+  ]);
+  const [r, g, b] = hexToRgbTuple(school.branding_accent_color, [89, 33, 62]);
 
   const cardW = 88;
   const cardH = 56;
@@ -109,15 +133,23 @@ export async function generateStudentIdCardsPDF(
     const y = marginY + row * (cardH + gapY);
 
     const st = students[idx];
-    const photoPng = await loadImageAsPngDataUrl(st.profile_photo);
+    const photoPng = await loadImageAsPngDataUrl(st.profile_photo, false);
 
     // Card frame
     doc.setDrawColor(148, 163, 184);
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(x, y, cardW, cardH, 3, 3, 'FD');
 
-    // Header band
-    doc.setFillColor(34, 25, 77); // #22194D
+    // Subtle Watermark inside card if configured
+    if (school.watermark_text) {
+      doc.setTextColor(242, 240, 245);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text(school.watermark_text.toUpperCase().slice(0, 20), x + cardW / 2, y + 34, { align: 'center' });
+    }
+
+    // Header band with school's custom accent color
+    doc.setFillColor(r, g, b);
     doc.roundedRect(x, y, cardW, 13, 3, 3, 'F');
     doc.rect(x, y + 8, cardW, 5, 'F');
 
@@ -153,7 +185,7 @@ export async function generateStudentIdCardsPDF(
         doc.text((st.name || 'S').charAt(0).toUpperCase(), x + 14, y + 29, { align: 'center' });
       }
     } else {
-      doc.setTextColor(79, 70, 229);
+      doc.setTextColor(r, g, b);
       doc.setFontSize(12);
       doc.setFont('helvetica', 'bold');
       doc.text((st.name || 'S').charAt(0).toUpperCase(), x + 14, y + 29, { align: 'center' });
@@ -180,12 +212,31 @@ export async function generateStudentIdCardsPDF(
       );
     }
 
+    // Official Round Stamp (if configured) placed near verification matrix
+    if (stampPng) {
+      try {
+        doc.addImage(stampPng, 'PNG', x + cardW - 29, y + 31, 12, 12);
+      } catch {
+        // ignore
+      }
+    }
+
     // Verification matrix on right
     drawVerificationMatrix(doc, `${st.student_id}-${school.academy_code || 'ACAD'}`, x + cardW - 16, y + 28, 12);
 
     // Footer strip
     doc.setFillColor(248, 250, 252);
     doc.rect(x + 0.5, y + cardH - 9, cardW - 1, 8.5, 'F');
+
+    // Principal signature PNG tucked neatly above signatory title
+    if (sigPng) {
+      try {
+        doc.addImage(sigPng, 'PNG', x + cardW - 24, y + cardH - 12.5, 18, 6.5);
+      } catch {
+        // ignore
+      }
+    }
+
     doc.setTextColor(100, 116, 139);
     doc.setFontSize(5.8);
     doc.text(
@@ -214,11 +265,19 @@ export async function generateAdmitCardPDF(params: {
 }) {
   const { student, school, exam_name, center_name, reporting_time, instructions, schedule } = params;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoPng = await loadImageAsPngDataUrl(school.academy_logo);
-  const photoPng = await loadImageAsPngDataUrl(student.profile_photo);
+  const [logoPng, photoPng, stampPng, sigPng] = await Promise.all([
+    loadImageAsPngDataUrl(school.academy_logo, false),
+    loadImageAsPngDataUrl(student.profile_photo, false),
+    loadImageAsPngDataUrl(school.official_stamp_png, true),
+    loadImageAsPngDataUrl(school.principal_signature_png, true),
+  ]);
+  const [r, g, b] = hexToRgbTuple(school.branding_accent_color, [89, 33, 62]);
+
+  // Faint Background Watermark
+  drawDocumentWatermark(doc, school.watermark_text || school.academy_code);
 
   // Header
-  doc.setFillColor(34, 25, 77);
+  doc.setFillColor(r, g, b);
   doc.rect(0, 0, 210, 34, 'F');
 
   if (logoPng) {
@@ -294,7 +353,7 @@ export async function generateAdmitCardPDF(params: {
   doc.text('Examination Date Sheet & Subject Schedule', 14, tableY);
   tableY += 5;
 
-  doc.setFillColor(34, 25, 77);
+  doc.setFillColor(r, g, b);
   doc.rect(14, tableY, 182, 9, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(9);
@@ -335,12 +394,29 @@ export async function generateAdmitCardPDF(params: {
   );
   doc.text(instrLines, 14, tableY + 6);
 
-  // Signatures & verification matrix
+  // Signatures, Official Round Seal & verification matrix
   drawVerificationMatrix(doc, `ADMIT-${student.student_id}-${exam_name}`, 14, 242, 18);
+
+  if (stampPng) {
+    try {
+      doc.addImage(stampPng, 'PNG', 128, 231, 24, 24);
+    } catch {
+      // ignore
+    }
+  }
+  if (sigPng) {
+    try {
+      doc.addImage(sigPng, 'PNG', 150, 239, 38, 15);
+    } catch {
+      // ignore
+    }
+  }
+
   doc.setDrawColor(148, 163, 184);
   doc.line(70, 256, 125, 256);
   doc.line(142, 256, 196, 256);
   doc.setFontSize(8.5);
+  doc.setTextColor(30, 41, 59);
   doc.text('Candidate Signature', 97, 261, { align: 'center' });
   doc.text(school.principal_name ? `Controller / Principal (${school.principal_name})` : 'Controller of Examinations', 169, 261, {
     align: 'center',
@@ -358,6 +434,11 @@ export async function generateParentWeeklySummaryPDF(report: {
   parent_name?: string;
   school_name: string;
   school_logo?: string;
+  branding_accent_color?: string;
+  principal_signature_png?: string;
+  official_stamp_png?: string;
+  watermark_text?: string;
+  principal_name?: string;
   attendance_percentage: number;
   weekly_present: number;
   weekly_total: number;
@@ -370,9 +451,16 @@ export async function generateParentWeeklySummaryPDF(report: {
   recent_tests: Array<{ title: string; score: number; max: number; percentage: number; rank?: number }>;
 }) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logoPng = await loadImageAsPngDataUrl(report.school_logo);
+  const [logoPng, stampPng, sigPng] = await Promise.all([
+    loadImageAsPngDataUrl(report.school_logo, false),
+    loadImageAsPngDataUrl(report.official_stamp_png, true),
+    loadImageAsPngDataUrl(report.principal_signature_png, true),
+  ]);
+  const [r, g, b] = hexToRgbTuple(report.branding_accent_color, [89, 33, 62]);
 
-  doc.setFillColor(34, 25, 77);
+  drawDocumentWatermark(doc, report.watermark_text);
+
+  doc.setFillColor(r, g, b);
   doc.rect(0, 0, 210, 34, 'F');
   if (logoPng) {
     try {
@@ -463,6 +551,31 @@ export async function generateParentWeeklySummaryPDF(report: {
       doc.setFont('helvetica', 'normal');
       doc.text(`${t.score}/${t.max} (${t.percentage}%)${t.rank ? ` • Rank #${t.rank}` : ''}`, 130, y);
       y += 6.5;
+    });
+  }
+
+  // Official Stamp & Principal Signature above footer
+  if (stampPng) {
+    try {
+      doc.addImage(stampPng, 'PNG', 124, 240, 24, 24);
+    } catch {
+      // ignore
+    }
+  }
+  if (sigPng) {
+    try {
+      doc.addImage(sigPng, 'PNG', 148, 246, 38, 15);
+    } catch {
+      // ignore
+    }
+  }
+  if (stampPng || sigPng) {
+    doc.setDrawColor(148, 163, 184);
+    doc.line(144, 263, 194, 263);
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(report.principal_name ? `Principal (${report.principal_name})` : 'Principal / Seal', 169, 268, {
+      align: 'center',
     });
   }
 

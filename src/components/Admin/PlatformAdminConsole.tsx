@@ -37,6 +37,10 @@ import {
   Copy,
   Check,
   X,
+  HeartPulse,
+  FileKey2,
+  Palette,
+  MessagesSquare,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -47,10 +51,15 @@ import {
   SchoolFeatureKey,
   normalizeFeatureKeys,
 } from '../../utils/featureFlags';
+import { PlatformHealthRadarReport, SchoolHealthRadarEntry } from '../../utils/healthRadarEngine';
 import { SchoolPreviewView } from './SchoolPreviewView';
+import { VaultTransferPanel } from './VaultTransferPanel';
+import { SchoolBrandingStudio } from './SchoolBrandingStudio';
+import { HealthRadarPanel } from './HealthRadarPanel';
+import { StudentCommunityHub } from '../Common/StudentCommunityHub';
 
-type AdminTab = 'overview' | 'chatbot' | 'schools' | 'users' | 'broadcast';
-type SchoolInspectorTab = 'features' | 'teachers' | 'students' | 'content';
+type AdminTab = 'overview' | 'health' | 'schools' | 'communities' | 'vault' | 'chatbot' | 'users' | 'broadcast';
+type SchoolInspectorTab = 'features' | 'branding' | 'teachers' | 'students' | 'content';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -77,8 +86,9 @@ export const PlatformAdminConsole: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
-  // Overview state
+  // Overview & Health Radar state
   const [overview, setOverview] = useState<{ stats: any; recent_activity: any[] } | null>(null);
+  const [healthRadar, setHealthRadar] = useState<PlatformHealthRadarReport | null>(null);
 
   // Chatbot monitor state
   const [chatSessions, setChatSessions] = useState<any[]>([]);
@@ -145,11 +155,12 @@ export const PlatformAdminConsole: React.FC = () => {
       else setRefreshing(true);
       setError(null);
 
-      const [ov, cs, sc, us] = await Promise.all([
+      const [ov, cs, sc, us, hr] = await Promise.all([
         api.superAdmin.getOverview(),
         api.superAdmin.getChatbotSessions(),
         api.superAdmin.getSchools(),
         api.superAdmin.getUsers(),
+        api.superAdmin.getHealthRadar(),
       ]);
 
       setOverview(ov);
@@ -159,6 +170,7 @@ export const PlatformAdminConsole: React.FC = () => {
       }
       setSchools(sc.schools || []);
       setMembers(us.members || []);
+      setHealthRadar(hr || null);
     } catch (err: any) {
       setError(err?.message || 'Unable to load control center data.');
     } finally {
@@ -490,9 +502,9 @@ export const PlatformAdminConsole: React.FC = () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-150">
       {/* Executive Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-[#22194D] to-indigo-950 rounded-2xl p-6 text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="glass-hero-teacher rounded-3xl p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-md flex items-center justify-center shrink-0">
             <ShieldCheck className="w-6 h-6 text-emerald-300" />
           </div>
           <div>
@@ -542,14 +554,29 @@ export const PlatformAdminConsole: React.FC = () => {
         {[
           { id: 'overview', label: 'Overview & Pulse', icon: Activity },
           {
-            id: 'chatbot',
-            label: `Chatbot Logs (${chatSessions.length})`,
-            icon: MessageSquare,
+            id: 'health',
+            label: `Health & Alerts${
+              (healthRadar?.summary?.inactive_7d_count || 0) + (healthRadar?.summary?.declining_students_count || 0) > 0
+                ? ` (${(healthRadar?.summary?.inactive_7d_count || 0) + (healthRadar?.summary?.declining_students_count || 0)})`
+                : ''
+            }`,
+            icon: HeartPulse,
           },
           {
             id: 'schools',
             label: `Registered Schools (${schools.length})`,
             icon: Building2,
+          },
+          {
+            id: 'communities',
+            label: 'Communities',
+            icon: MessagesSquare,
+          },
+          { id: 'vault', label: 'Backup Vault (.academiq)', icon: FileKey2 },
+          {
+            id: 'chatbot',
+            label: `Chatbot Logs (${chatSessions.length})`,
+            icon: MessageSquare,
           },
           {
             id: 'users',
@@ -570,8 +597,8 @@ export const PlatformAdminConsole: React.FC = () => {
               }}
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${
                 isActive
-                  ? 'bg-[#22194D] text-white shadow-sm'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  ? 'bg-indigo-800 text-white shadow-sm'
+                  : 'glass-card text-slate-600 hover:bg-white/80'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -580,6 +607,41 @@ export const PlatformAdminConsole: React.FC = () => {
           );
         })}
       </div>
+
+      {/* HEALTH RADAR & INACTIVE ALERTS TAB */}
+      {activeTab === 'health' && (
+        <HealthRadarPanel
+          report={healthRadar}
+          loading={loading}
+          onInspectSchool={(academyId) => {
+            setActiveTab('schools');
+            void openSchoolDetail(academyId);
+          }}
+          onSendReminder={(sch: SchoolHealthRadarEntry) => {
+            setBroadcastTarget('academy');
+            setBroadcastAcademyId(sch.academy_id);
+            setBroadcastTitle(`Attendance & Activity Reminder — ${sch.academy_name}`);
+            setBroadcastMessage(
+              sch.attendance_freshness.days_since_last === null
+                ? 'Please begin marking daily student attendance and publishing practice assessments in Academiq.'
+                : `Attendance has not been recorded for ${sch.attendance_freshness.days_since_last} days. Please update daily attendance records to keep your School Health Score green.`
+            );
+            setActiveTab('broadcast');
+          }}
+        />
+      )}
+
+      {/* COMMUNITIES OVERSIGHT TAB */}
+      {activeTab === 'communities' && <StudentCommunityHub mode="admin" />}
+
+      {/* ENCRYPTED BACKUP & DEVICE-TRANSFER VAULT TAB */}
+      {activeTab === 'vault' && (
+        <VaultTransferPanel
+          overviewStats={stats}
+          onRestored={() => loadAllData(true)}
+          onToast={showToast}
+        />
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
@@ -725,8 +787,8 @@ export const PlatformAdminConsole: React.FC = () => {
                     onClick={() => setChatFilter(f.id as any)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
                       chatFilter === f.id
-                        ? 'bg-[#22194D] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'bg-indigo-800 text-white'
+                        : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80'
                     }`}
                   >
                     {f.label}
@@ -748,8 +810,8 @@ export const PlatformAdminConsole: React.FC = () => {
                       key={s.id}
                       type="button"
                       onClick={() => setSelectedSessionId(s.id)}
-                      className={`w-full text-left p-3.5 transition-colors hover:bg-slate-50 ${
-                        isSelected ? 'bg-indigo-50/70 border-l-4 border-[#22194D]' : ''
+                      className={`w-full text-left p-3.5 transition-colors hover:bg-slate-50/70 ${
+                        isSelected ? 'bg-indigo-50/75 ring-1 ring-inset ring-indigo-300/70' : ''
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -883,8 +945,8 @@ export const PlatformAdminConsole: React.FC = () => {
                           <div
                             className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
                               isUsr
-                                ? 'bg-[#22194D] text-white rounded-br-sm'
-                                : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                                ? 'bg-indigo-800 text-white rounded-br-sm'
+                                : 'bg-white/85 border border-slate-200/80 text-slate-800 rounded-bl-sm'
                             }`}
                           >
                             <div className="text-[10px] font-bold opacity-75 mb-1">
@@ -1055,6 +1117,10 @@ export const PlatformAdminConsole: React.FC = () => {
                         label: `Assigned Modules (${draftSchoolFeatures.length}/${ALL_SCHOOL_FEATURE_KEYS.length})`,
                       },
                       {
+                        id: 'branding',
+                        label: 'Branding, Seal & Signature',
+                      },
+                      {
                         id: 'teachers',
                         label: `Teachers / Faculty (${selectedSchoolDetail.teachers?.length || 0})`,
                       },
@@ -1075,13 +1141,14 @@ export const PlatformAdminConsole: React.FC = () => {
                         key={st.id}
                         type="button"
                         onClick={() => setSchoolInspectorTab(st.id as SchoolInspectorTab)}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold ${
+                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
                           schoolInspectorTab === st.id
-                            ? 'bg-indigo-600 text-white'
+                            ? 'bg-indigo-800 text-white'
                             : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                         }`}
                       >
-                        {st.label}
+                        {st.id === 'branding' && <Palette className="w-3.5 h-3.5" />}
+                        <span>{st.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1119,7 +1186,7 @@ export const PlatformAdminConsole: React.FC = () => {
                             type="button"
                             onClick={handleSaveSchoolFeatures}
                             disabled={savingFeatures}
-                            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#22194D] text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors disabled:opacity-50"
                           >
                             <Save className="w-3.5 h-3.5" />
                             <span>{savingFeatures ? 'Saving...' : 'Save Module Access'}</span>
@@ -1443,6 +1510,27 @@ export const PlatformAdminConsole: React.FC = () => {
                       </div>
                     </div>
                   )}
+
+                  {/* Branding, Round Stamp & Signature Studio */}
+                  {schoolInspectorTab === 'branding' && (
+                    <SchoolBrandingStudio
+                      school={selectedSchoolDetail.school}
+                      onToast={showToast}
+                      onSaved={(updatedProfile) => {
+                        setSelectedSchoolDetail((prev: any) =>
+                          prev
+                            ? {
+                                ...prev,
+                                school: {
+                                  ...prev.school,
+                                  school_profile: updatedProfile,
+                                },
+                              }
+                            : prev
+                        );
+                      }}
+                    />
+                  )}
                 </>
               )}
             </div>
@@ -1472,8 +1560,8 @@ export const PlatformAdminConsole: React.FC = () => {
                       onClick={() => setSchoolStatusFilter(st.id as any)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
                         schoolStatusFilter === st.id
-                          ? 'bg-[#22194D] text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          ? 'bg-indigo-800 text-white'
+                          : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80'
                       }`}
                     >
                       {st.label}
@@ -1562,7 +1650,7 @@ export const PlatformAdminConsole: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openSchoolDetail(s.academy_id)}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#22194D] text-white text-xs font-semibold hover:opacity-95"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-800 text-white text-xs font-semibold hover:bg-indigo-900 transition-colors"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Inspect & Modules
@@ -1785,7 +1873,7 @@ export const PlatformAdminConsole: React.FC = () => {
             <button
               type="submit"
               disabled={broadcasting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#22194D] text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{broadcasting ? 'Sending...' : 'Deliver Broadcast'}</span>
@@ -1796,9 +1884,9 @@ export const PlatformAdminConsole: React.FC = () => {
 
       {/* Admin Support Action: Temporary Password Reset Modal */}
       {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="bg-gradient-to-r from-[#22194D] to-indigo-900 px-5 py-4 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4">
+          <div className="w-full max-w-md glass-modal rounded-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="bg-gradient-to-r from-indigo-800 to-indigo-950 px-5 py-4 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
                   <KeyRound className="w-4 h-4 text-amber-300" />
@@ -1905,7 +1993,7 @@ export const PlatformAdminConsole: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleCopyResetCredentials}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#22194D] text-white text-xs font-semibold hover:opacity-95 shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-800 text-white text-xs font-semibold hover:bg-indigo-900 transition-colors shrink-0"
                       >
                         {copiedReset ? (
                           <>

@@ -76,6 +76,11 @@ export interface SchoolProfileDetails {
   city_state?: string;
   about?: string;
   student_visible_fields?: StudentVisibleSchoolField[];
+  branding_accent_color?: string;
+  principal_signature_png?: string;
+  official_stamp_png?: string;
+  watermark_text?: string;
+  stamp_label?: string;
   updated_at?: string;
 }
 
@@ -584,3 +589,85 @@ export interface DashboardStats {
   total_materials: number;
   total_classes: number;
 }
+
+export type CommunityCategory =
+  | 'notes_share'
+  | 'doubt_help'
+  | 'school_talk'
+  | 'homework'
+  | 'exam_prep';
+
+export type CommunityAttachmentType =
+  | 'image'
+  | 'pdf'
+  | 'doc'
+  | 'slides'
+  | 'spreadsheet'
+  | 'audio'
+  | 'text'
+  | 'link'
+  | 'other';
+
+export interface CommunityAttachment {
+  id: string;
+  type: CommunityAttachmentType;
+  name: string;
+  mime_type?: string;
+  size?: string;
+  size_bytes?: number;
+  url?: string;
+  dataUrl?: string;
+}
+
+export interface CommunityPollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface CommunityPoll {
+  question: string;
+  options: CommunityPollOption[];
+}
+
+export interface CommunityReply {
+  id: string;
+  post_id: string;
+  author_id: string;
+  author_user_id: string;
+  author_name: string;
+  author_role: 'STUDENT' | 'TEACHER' | 'ADMIN';
+  author_photo?: string;
+  author_class?: string;
+  author_subject?: string;
+  content: string;
+  attachments?: CommunityAttachment[];
+  created_at: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  academy_id: string;
+  academy_name: string;
+  class_name: string;
+  author_id: string;
+  author_user_id: string;
+  author_name: string;
+  author_role: 'STUDENT' | 'TEACHER' | 'ADMIN';
+  author_photo?: string;
+  author_class?: string;
+  author_subject?: string;
+  category: CommunityCategory;
+  title: string;
+  content: string;
+  attachments: CommunityAttachment[];
+  poll?: CommunityPoll | null;
+  is_pinned?: boolean;
+  is_locked?: boolean;
+  is_solved?: boolean;
+  helpful_by: string[];
+  replies: CommunityReply[];
+  created_at: string;
+  updated_at: string;
+}
+

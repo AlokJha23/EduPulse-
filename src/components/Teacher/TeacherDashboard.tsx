@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   Building2,
   ShieldCheck,
+  MessagesSquare,
 } from 'lucide-react';
 import { isSuperAdminUser } from '../../utils/rbac';
 
@@ -92,17 +93,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
   return (
     <div className="space-y-6 animate-in fade-in duration-150">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-indigo-900 via-indigo-800 to-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="glass-hero-teacher rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden">
         <div className="relative z-10 max-w-2xl flex items-start gap-4">
           <img
             src={teacher?.academy_logo || '/logo.png'}
             alt={teacher?.academy_name || teacher?.institution || 'School Logo'}
             referrerPolicy="no-referrer"
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white p-1 shadow-lg ring-2 ring-white/20 shrink-0"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white/95 p-1 shadow-lg ring-2 ring-white/30 shrink-0"
           />
           <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-indigo-200 text-xs font-medium mb-2.5">
-              <Building2 className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-indigo-100 text-xs font-medium mb-2.5">
+              <Building2 className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
               <span className="font-semibold truncate">
                 {teacher?.academy_name || teacher?.institution || 'Academiq Campus'}
               </span>
@@ -115,21 +116,21 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               {teacher?.academy_name || teacher?.institution || 'School Administrative Center'}
             </h1>
-            <p className="text-indigo-200 text-xs sm:text-sm mt-1.5 leading-relaxed">
+            <p className="text-indigo-100/90 text-xs sm:text-sm mt-1.5 leading-relaxed">
               Welcome {teacher?.name || 'Faculty'}. Manage student rosters, mark daily attendance, publish study notes, assignments, and CBT mock tests for your school.
             </p>
           </div>
         </div>
 
-        {/* Quick stat pill on right */}
-        <div className="hidden lg:flex absolute right-8 top-1/2 -translate-y-1/2 bg-white/10 backdrop-blur-md border border-white/10 rounded-xl p-4 gap-6 text-center">
+        {/* Quick stat frosted panel on right */}
+        <div className="hidden lg:flex absolute right-8 top-1/2 -translate-y-1/2 bg-white/15 backdrop-blur-xl border border-white/25 rounded-2xl p-4 gap-6 text-center shadow-lg">
           <div>
-            <span className="block text-2xl font-black text-white">{stats?.total_students || 0}</span>
-            <span className="text-[11px] text-indigo-200">Active Students</span>
+            <span className="block text-2xl font-black text-white tabular-nums">{stats?.total_students || 0}</span>
+            <span className="text-[11px] text-indigo-100">Active Students</span>
           </div>
-          <div className="border-l border-white/10 pl-6">
-            <span className="block text-2xl font-black text-emerald-300">{stats?.average_class_performance || 88}%</span>
-            <span className="text-[11px] text-indigo-200">Class Average</span>
+          <div className="border-l border-white/20 pl-6">
+            <span className="block text-2xl font-black text-emerald-300 tabular-nums">{stats?.average_class_performance || 88}%</span>
+            <span className="text-[11px] text-indigo-100">Class Average</span>
           </div>
         </div>
       </div>
@@ -138,10 +139,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       {isSuperAdmin && (
         <div
           id="teacher-dashboard-admin-banner"
-          className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-2xl p-4 sm:p-5 border border-emerald-700/60 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="glass-hero-admin text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start sm:items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0 backdrop-blur-sm">
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
@@ -153,7 +154,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                   Owner Only
                 </span>
               </div>
-              <p className="text-xs text-emerald-100/80 mt-0.5">
+              <p className="text-xs text-emerald-100/85 mt-0.5">
                 Inspect registered schools, teachers, students, active/deactive controls, and chatbot conversations.
               </p>
             </div>
@@ -163,7 +164,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             id="btn-dashboard-open-admin-console"
             type="button"
             onClick={() => onNavigate('platform-admin')}
-            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            className="px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Open Admin Control Center</span>
@@ -171,6 +172,38 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           </button>
         </div>
       )}
+
+      {/* Student Peer Community Oversight Banner */}
+      <div
+        onClick={() => onNavigate('community')}
+        className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-indigo-200/70"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-800 border border-indigo-200/70 flex items-center justify-center shrink-0">
+            <MessagesSquare className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Student Peer Community (All Classes Oversight)
+              </h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                Teacher View
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5">
+              View student discussions, shared notes, photos &amp; PDFs across every class in your school and moderate posts.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors self-start sm:self-auto shrink-0"
+        >
+          <span>Monitor Community</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
 
       {/* Primary 8 Quick Action Buttons */}
       <div>
@@ -295,30 +328,30 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Students */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+        <div className="glass-card glass-card-hover p-5 rounded-2xl">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Total Students</span>
             <Users className="w-4 h-4 text-indigo-500" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
             {stats?.total_students || 0}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">Across {stats?.total_classes || 1} active batches</p>
         </div>
 
         {/* Present Today */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+        <div className="glass-card glass-card-hover p-5 rounded-2xl">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Present Today</span>
             <CheckCircle className="w-4 h-4 text-emerald-500" />
           </div>
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-baseline gap-2 tabular-nums">
             <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600">
               {stats?.present_today || 0}
             </span>
-            <span className="text-xs text-slate-400">/ {stats?.total_students || 0} ({presentPercentage}%)</span>
+            <span className="text-xs text-slate-500">/ {stats?.total_students || 0} ({presentPercentage}%)</span>
           </div>
-          <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2 overflow-hidden">
+          <div className="w-full bg-slate-200/70 h-1.5 rounded-full mt-2 overflow-hidden">
             <div
               className="bg-emerald-500 h-full rounded-full transition-all"
               style={{ width: `${presentPercentage}%` }}
@@ -327,24 +360,24 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </div>
 
         {/* Pending Homework */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+        <div className="glass-card glass-card-hover p-5 rounded-2xl">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Pending Submissions</span>
             <FileCheck2 className="w-4 h-4 text-amber-500" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-amber-600">
+          <div className="text-2xl sm:text-3xl font-extrabold text-amber-600 tabular-nums">
             {stats?.pending_assignments || 0}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">Ready for teacher evaluation</p>
         </div>
 
         {/* Class Average Performance */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+        <div className="glass-card glass-card-hover p-5 rounded-2xl">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Class Performance</span>
             <TrendingUp className="w-4 h-4 text-purple-500" />
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-purple-600">
+          <div className="text-2xl sm:text-3xl font-extrabold text-purple-600 tabular-nums">
             {stats?.average_class_performance || 88}%
           </div>
           <p className="text-[11px] text-slate-500 mt-1">Average assessment grade</p>

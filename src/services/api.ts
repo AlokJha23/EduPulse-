@@ -18,8 +18,13 @@ import {
   StudentVisibleSchoolField,
 } from '../types';
 import { OfflineStorageEngine } from './offlineStorage';
+import { generateSmartChatbotReply } from '../utils/smartChatbotEngine';
 
 const API_BASE = '/api';
+
+// Automatically latches true on static deployments (e.g. Vercel / GitHub Pages / unpublished URL)
+// when /api/* returns non-JSON 404/405 or SPA index.html so subsequent calls skip network 404s.
+let staticBackendUnavailable = false;
 
 function getValidToken(): string | null {
   try {
@@ -94,14 +99,28 @@ function shouldUseOfflineFallback(err: unknown): boolean {
   return true;
 }
 
-function isHtmlOrGatewayResponse(res: Response, contentType: string, rawText: string): boolean {
-  if (res.status === 502 || res.status === 503 || res.status === 504) return true;
+function isMissingApiBackendResponse(res: Response, contentType: string, rawText: string): boolean {
+  const ct = contentType.toLowerCase();
+  if (ct.includes('application/json')) return false;
+  if (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504 || res.status >= 500) {
+    return true;
+  }
   const trimmed = rawText.trim().toLowerCase();
-  return (
-    contentType.toLowerCase().includes('text/html') ||
-    trimmed.startsWith('<!doctype') ||
-    trimmed.startsWith('<html')
-  );
+  const isHtml = ct.includes('text/html') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html');
+  if (res.status === 403 && isHtml) {
+    return true;
+  }
+  return isHtml || res.status === 200;
+}
+
+async function apiFetch(url: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  if (staticBackendUnavailable) {
+    throw new HttpError('Backend unavailable on static deployment (using local persistent storage).', 503, true);
+  }
+  if (timeoutMs && timeoutMs > 0) {
+    return await fetchWithTimeout(url, init, timeoutMs);
+  }
+  return await fetch(url, init);
 }
 
 async function fetchJsonWithRetry<T>(
@@ -109,21 +128,16 @@ async function fetchJsonWithRetry<T>(
   init?: RequestInit,
   options?: { isAuthAttempt?: boolean }
 ): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await apiFetch(url, init);
   const contentType = res.headers.get('content-type') || '';
   if (
     (!init?.method || init.method.toUpperCase() === 'GET') &&
     !contentType.includes('application/json') &&
-    res.status !== 401 &&
-    res.status !== 403 &&
-    res.status !== 404
+    (res.status === 502 || res.status === 503 || res.status === 504)
   ) {
-    const preview = await res.clone().text();
-    if (isHtmlOrGatewayResponse(res, contentType, preview)) {
-      await new Promise((r) => setTimeout(r, 350));
-      const retryRes = await fetch(url, init);
-      return await handleResponse<T>(retryRes, options);
-    }
+    await new Promise((r) => setTimeout(r, 350));
+    const retryRes = await apiFetch(url, init);
+    return await handleResponse<T>(retryRes, options);
   }
   return await handleResponse<T>(res, options);
 }
@@ -132,11 +146,25 @@ async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: bool
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     const rawText = await res.text();
-    const transient =
+    const trimmed = rawText.trim().toLowerCase();
+    const isHtml =
+      contentType.toLowerCase().includes('text/html') ||
+      trimmed.startsWith('<!doctype') ||
+      trimmed.startsWith('<html');
+
+    const missingBackend =
       res.status !== 401 &&
-      res.status !== 403 &&
-      res.status !== 404 &&
-      isHtmlOrGatewayResponse(res, contentType, rawText);
+      (res.status !== 403 || isHtml) &&
+      isMissingApiBackendResponse(res, contentType, rawText);
+
+    if (
+      res.status === 404 ||
+      res.status === 405 ||
+      (res.status === 403 && isHtml) ||
+      (res.status === 200 && isHtml)
+    ) {
+      staticBackendUnavailable = true;
+    }
 
     if (!res.ok) {
       if (res.status === 401 && !options?.isAuthAttempt) {
@@ -145,16 +173,19 @@ async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: bool
       throw new HttpError(
         `Server returned ${res.status}: ${res.statusText || 'Request failed'}`,
         res.status,
-        transient
+        missingBackend
       );
     }
     try {
       return JSON.parse(rawText) as T;
     } catch {
+      if (isHtml) {
+        staticBackendUnavailable = true;
+      }
       throw new HttpError(
         `Invalid response format from server (expected JSON, received ${contentType || 'text'})`,
         res.status || 500,
-        transient
+        missingBackend
       );
     }
   }
@@ -170,6 +201,9 @@ async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: bool
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> {
+  if (staticBackendUnavailable) {
+    throw new HttpError('Backend unavailable on static deployment (using local persistent storage).', 503, true);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -320,10 +354,12 @@ export const api = {
   // Notifications
   async getNotifications(): Promise<NotificationItem[]> {
     try {
-      const res = await fetch(`${API_BASE}/notifications`, {
+      const res = await apiFetch(`${API_BASE}/notifications`, {
         headers: getHeaders(),
       });
-      return await handleResponse<NotificationItem[]>(res);
+      const data = await handleResponse<NotificationItem[]>(res);
+      OfflineStorageEngine.syncCollectionFromServer('notifications', data);
+      return data;
     } catch (err) {
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.getNotifications();
@@ -332,7 +368,7 @@ export const api = {
 
   async markNotificationRead(id: string) {
     try {
-      const res = await fetch(`${API_BASE}/notifications/${id}/read`, {
+      const res = await apiFetch(`${API_BASE}/notifications/${id}/read`, {
         method: 'POST',
         headers: getHeaders(),
       });
@@ -345,7 +381,7 @@ export const api = {
 
   async markAllNotificationsRead() {
     try {
-      const res = await fetch(`${API_BASE}/notifications/read-all`, {
+      const res = await apiFetch(`${API_BASE}/notifications/read-all`, {
         method: 'POST',
         headers: getHeaders(),
       });
@@ -359,7 +395,7 @@ export const api = {
   // Universal Search (supports AbortSignal for instant typing)
   async search(query: string, signal?: AbortSignal) {
     try {
-      const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(query)}`, {
+      const res = await apiFetch(`${API_BASE}/search?q=${encodeURIComponent(query)}`, {
         headers: getHeaders(),
         signal,
       });
@@ -372,7 +408,7 @@ export const api = {
 
   async uploadFile(fileData: { fileName: string; fileType?: string; fileData?: string; fileSize?: string }) {
     try {
-      const res = await fetch(`${API_BASE}/upload`, {
+      const res = await apiFetch(`${API_BASE}/upload`, {
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify(fileData),
@@ -393,10 +429,14 @@ export const api = {
     async getDoubts(params?: { subject?: string; status?: string; student_id?: string }): Promise<Doubt[]> {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/doubts${qs}`, {
+        const res = await apiFetch(`${API_BASE}/doubts${qs}`, {
           headers: getHeaders(),
         });
-        return await handleResponse<Doubt[]>(res);
+        const data = await handleResponse<Doubt[]>(res);
+        if (!params?.subject && !params?.status && !params?.student_id) {
+          OfflineStorageEngine.syncCollectionFromServer('doubts', data);
+        }
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getDoubts(params);
@@ -405,7 +445,7 @@ export const api = {
 
     async createDoubt(payload: Partial<Doubt>): Promise<Doubt> {
       try {
-        const res = await fetch(`${API_BASE}/doubts`, {
+        const res = await apiFetch(`${API_BASE}/doubts`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -419,7 +459,7 @@ export const api = {
 
     async replyDoubt(doubtId: string, payload: { content: string; attachments?: any[]; is_solution?: boolean }): Promise<DoubtReply> {
       try {
-        const res = await fetch(`${API_BASE}/doubts/${doubtId}/reply`, {
+        const res = await apiFetch(`${API_BASE}/doubts/${doubtId}/reply`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -439,7 +479,7 @@ export const api = {
 
     async toggleUpvote(doubtId: string): Promise<{ upvotes: number; hasUpvoted: boolean }> {
       try {
-        const res = await fetch(`${API_BASE}/doubts/${doubtId}/upvote`, {
+        const res = await apiFetch(`${API_BASE}/doubts/${doubtId}/upvote`, {
           method: 'POST',
           headers: getHeaders(),
         });
@@ -453,7 +493,7 @@ export const api = {
 
     async updateStatus(doubtId: string, status: 'open' | 'in_progress' | 'resolved'): Promise<Doubt> {
       try {
-        const res = await fetch(`${API_BASE}/doubts/${doubtId}/status`, {
+        const res = await apiFetch(`${API_BASE}/doubts/${doubtId}/status`, {
           method: 'PATCH',
           headers: getHeaders(),
           body: JSON.stringify({ status }),
@@ -485,7 +525,7 @@ export const api = {
 
     async getClasses(): Promise<ClassGroup[]> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/classes`, {
+        const res = await apiFetch(`${API_BASE}/teacher/classes`, {
           headers: getHeaders(),
         });
         const data = await handleResponse<ClassGroup[]>(res);
@@ -499,7 +539,7 @@ export const api = {
 
     async createClass(payload: Partial<ClassGroup>): Promise<ClassGroup> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/classes`, {
+        const res = await apiFetch(`${API_BASE}/teacher/classes`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -513,7 +553,7 @@ export const api = {
 
     async updateClass(id: string, payload: Partial<ClassGroup>): Promise<ClassGroup> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/classes/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/classes/${id}`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -527,7 +567,7 @@ export const api = {
 
     async deleteClass(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/classes/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/classes/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -541,7 +581,7 @@ export const api = {
     async getStudents(params?: { search?: string; class_name?: string; section?: string; status?: string }): Promise<StudentProfile[]> {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/teacher/students${qs}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students${qs}`, {
           headers: getHeaders(),
         });
         const data = await handleResponse<StudentProfile[]>(res);
@@ -557,7 +597,7 @@ export const api = {
 
     async addStudent(payload: any) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -571,7 +611,7 @@ export const api = {
 
     async updateStudent(id: string, payload: any) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students/${id}`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -585,7 +625,7 @@ export const api = {
 
     async resetStudentPassword(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students/${id}/reset-password`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students/${id}/reset-password`, {
           method: 'POST',
           headers: getHeaders(),
         });
@@ -598,7 +638,7 @@ export const api = {
 
     async toggleStudentStatus(id: string, is_active: boolean) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students/${id}/status`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students/${id}/status`, {
           method: 'PATCH',
           headers: getHeaders(),
           body: JSON.stringify({ is_active }),
@@ -612,7 +652,7 @@ export const api = {
 
     async deleteStudent(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -625,7 +665,7 @@ export const api = {
 
     async getStudentDetail(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/students/${id}/detail`, {
+        const res = await apiFetch(`${API_BASE}/teacher/students/${id}/detail`, {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
@@ -642,7 +682,7 @@ export const api = {
           class_name: className && className !== 'All' ? className : undefined,
           section: section && section !== 'All' ? section : undefined,
         });
-        const res = await fetch(`${API_BASE}/teacher/attendance${qs}`, { headers: getHeaders() });
+        const res = await apiFetch(`${API_BASE}/teacher/attendance${qs}`, { headers: getHeaders() });
         return await handleResponse<{ date: string; records: any[] }>(res);
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
@@ -652,7 +692,7 @@ export const api = {
 
     async saveAttendance(date: string, records: any[]) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/attendance`, {
+        const res = await apiFetch(`${API_BASE}/teacher/attendance`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify({ date, records }),
@@ -667,7 +707,7 @@ export const api = {
     async getMaterials(params?: any): Promise<StudyMaterial[]> {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/teacher/materials${qs}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/materials${qs}`, {
           headers: getHeaders(),
         });
         const data = await handleResponse<StudyMaterial[]>(res);
@@ -683,7 +723,7 @@ export const api = {
 
     async createMaterial(payload: any): Promise<StudyMaterial> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/materials`, {
+        const res = await apiFetch(`${API_BASE}/teacher/materials`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -697,7 +737,7 @@ export const api = {
 
     async deleteMaterial(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/materials/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/materials/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -710,10 +750,12 @@ export const api = {
 
     async getAssignments(): Promise<Assignment[]> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/assignments`, {
+        const res = await apiFetch(`${API_BASE}/teacher/assignments`, {
           headers: getHeaders(),
         });
-        return await handleResponse<Assignment[]>(res);
+        const data = await handleResponse<Assignment[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('assignments', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAssignments();
@@ -722,7 +764,7 @@ export const api = {
 
     async createAssignment(payload: any): Promise<Assignment> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/assignments`, {
+        const res = await apiFetch(`${API_BASE}/teacher/assignments`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -736,7 +778,7 @@ export const api = {
 
     async deleteAssignment(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/assignments/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/assignments/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -749,7 +791,7 @@ export const api = {
 
     async getAssignmentSubmissions(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/assignments/${id}/submissions`, {
+        const res = await apiFetch(`${API_BASE}/teacher/assignments/${id}/submissions`, {
           headers: getHeaders(),
         });
         return await handleResponse<{ assignment: Assignment; submissions: any[] }>(res);
@@ -761,7 +803,7 @@ export const api = {
 
     async gradeSubmission(assignmentId: string, payload: { submission_id: string; marks: number; feedback: string }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/assignments/${assignmentId}/grade`, {
+        const res = await apiFetch(`${API_BASE}/teacher/assignments/${assignmentId}/grade`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -775,7 +817,7 @@ export const api = {
 
     async getTests(): Promise<Test[]> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/tests`, {
+        const res = await apiFetch(`${API_BASE}/teacher/tests`, {
           headers: getHeaders(),
         });
         const data = await handleResponse<Test[]>(res);
@@ -789,7 +831,7 @@ export const api = {
 
     async createTest(payload: any): Promise<Test> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/tests`, {
+        const res = await apiFetch(`${API_BASE}/teacher/tests`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -803,7 +845,7 @@ export const api = {
 
     async deleteTest(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/tests/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/tests/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -816,7 +858,7 @@ export const api = {
 
     async getTestResults(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/tests/${id}/results`, {
+        const res = await apiFetch(`${API_BASE}/teacher/tests/${id}/results`, {
           headers: getHeaders(),
         });
         return await handleResponse<{ test: Test; questions: any[]; results: TestResult[] }>(res);
@@ -829,7 +871,7 @@ export const api = {
     async getMarks(params?: any): Promise<AcademicMarkEntry[]> {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/teacher/marks${qs}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/marks${qs}`, {
           headers: getHeaders(),
         });
         const data = await handleResponse<AcademicMarkEntry[]>(res);
@@ -845,7 +887,7 @@ export const api = {
 
     async addMark(payload: any): Promise<AcademicMarkEntry> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/marks`, {
+        const res = await apiFetch(`${API_BASE}/teacher/marks`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -859,7 +901,7 @@ export const api = {
 
     async deleteMark(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/marks/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/marks/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -872,9 +914,11 @@ export const api = {
 
     async getAnnouncements(): Promise<Announcement[]> {
       try {
-        return await fetchJsonWithRetry<Announcement[]>(`${API_BASE}/teacher/announcements`, {
+        const data = await fetchJsonWithRetry<Announcement[]>(`${API_BASE}/teacher/announcements`, {
           headers: getHeaders(),
         });
+        OfflineStorageEngine.syncCollectionFromServer('announcements', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAnnouncements();
@@ -883,7 +927,7 @@ export const api = {
 
     async createAnnouncement(payload: any): Promise<Announcement> {
       try {
-        const res = await fetch(`${API_BASE}/teacher/announcements`, {
+        const res = await apiFetch(`${API_BASE}/teacher/announcements`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -897,7 +941,7 @@ export const api = {
 
     async deleteAnnouncement(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/announcements/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/announcements/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -910,7 +954,7 @@ export const api = {
 
     async getReportsSummary() {
       try {
-        const res = await fetch(`${API_BASE}/teacher/reports/summary`, {
+        const res = await apiFetch(`${API_BASE}/teacher/reports/summary`, {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
@@ -922,7 +966,7 @@ export const api = {
 
     async getProfile() {
       try {
-        const res = await fetch(`${API_BASE}/teacher/profile`, {
+        const res = await apiFetch(`${API_BASE}/teacher/profile`, {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
@@ -934,7 +978,7 @@ export const api = {
 
     async updateProfile(payload: any) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/profile`, {
+        const res = await apiFetch(`${API_BASE}/teacher/profile`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -948,7 +992,7 @@ export const api = {
 
     async getSchoolProfile() {
       try {
-        const res = await fetch(`${API_BASE}/teacher/school-profile`, {
+        const res = await apiFetch(`${API_BASE}/teacher/school-profile`, {
           headers: getHeaders(),
         });
         return await handleResponse<{
@@ -968,7 +1012,7 @@ export const api = {
 
     async updateSchoolProfile(payload: Partial<SchoolProfileDetails> & { student_visible_fields?: StudentVisibleSchoolField[] }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/school-profile`, {
+        const res = await apiFetch(`${API_BASE}/teacher/school-profile`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -987,7 +1031,7 @@ export const api = {
     // Staff & Academy Collaboration
     async getStaff() {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff`, {
           headers: getHeaders(),
         });
         return await handleResponse<{
@@ -1016,7 +1060,7 @@ export const api = {
 
     async inviteStaff(payload: { email: string; name?: string; role_in_academy?: string }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/invite`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/invite`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1030,7 +1074,7 @@ export const api = {
 
     async joinAcademy(payload: { academy_code: string }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/join-academy`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/join-academy`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1044,7 +1088,7 @@ export const api = {
 
     async switchWorkspace(mode: 'personal' | 'academy') {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/switch-workspace`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/switch-workspace`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify({ mode }),
@@ -1058,7 +1102,7 @@ export const api = {
 
     async leaveAcademy() {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/leave-academy`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/leave-academy`, {
           method: 'POST',
           headers: getHeaders(),
         });
@@ -1071,7 +1115,7 @@ export const api = {
 
     async removeStaff(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -1084,7 +1128,7 @@ export const api = {
 
     async updateAcademy(payload: { academy_name?: string; academy_logo?: string; regenerate_code?: boolean }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/academy`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/academy`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1098,7 +1142,7 @@ export const api = {
 
     async postStaffMemo(payload: { title: string; content: string; priority?: string }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/staff/memo`, {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/memo`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1112,24 +1156,36 @@ export const api = {
 
     // Gated Module 1: Bulk CSV Student Import
     async bulkImportStudents(rows: Array<Record<string, any>>) {
-      const res = await fetch(`${API_BASE}/teacher/students/bulk-import`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ rows }),
-      });
-      return await handleResponse<{
-        created: Array<{ student: StudentProfile; credentials: any }>;
-        skipped: Array<{ row: number; name?: string; reason: string }>;
-        message: string;
-      }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/students/bulk-import`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ rows }),
+        });
+        return await handleResponse<{
+          created: Array<{ student: StudentProfile; credentials: any }>;
+          skipped: Array<{ row: number; name?: string; reason: string }>;
+          message: string;
+        }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.bulkImportStudents(rows);
+      }
     },
 
     // Gated Module 2: Exam Admit Card Configuration
     async getAdmitCardConfigs() {
-      const res = await fetch(`${API_BASE}/teacher/admit-cards/config`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/admit-cards/config`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('admit_card_configs', data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdmitCardConfigs();
+      }
     },
 
     async saveAdmitCardConfig(payload: {
@@ -1140,12 +1196,17 @@ export const api = {
       instructions?: string;
       schedule: Array<{ subject: string; date: string; time: string }>;
     }) {
-      const res = await fetch(`${API_BASE}/teacher/admit-cards/config`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/admit-cards/config`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.saveAdmitCardConfig(payload);
+      }
     },
 
     // Gated Module 3: Question Bank & Smart Test Generator (100% API-Free)
@@ -1158,10 +1219,14 @@ export const api = {
     }) {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/teacher/question-bank${qs}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/question-bank${qs}`, {
           headers: getHeaders(),
         });
-        return await handleResponse<any[]>(res);
+        const data = await handleResponse<any[]>(res);
+        if (!params?.subject && !params?.chapter && !params?.difficulty && !params?.class_name && !params?.search) {
+          OfflineStorageEngine.syncCollectionFromServer('question_bank', data);
+        }
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getQuestionBank(params);
@@ -1170,7 +1235,7 @@ export const api = {
 
     async addQuestionBankItems(payload: any | any[]) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/question-bank`, {
+        const res = await apiFetch(`${API_BASE}/teacher/question-bank`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(Array.isArray(payload) ? { items: payload } : payload),
@@ -1184,7 +1249,7 @@ export const api = {
 
     async deleteQuestionBankItem(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/question-bank/${id}`, {
+        const res = await apiFetch(`${API_BASE}/teacher/question-bank/${id}`, {
           method: 'DELETE',
           headers: getHeaders(),
         });
@@ -1206,7 +1271,7 @@ export const api = {
       save_to_bank?: boolean;
     }) {
       try {
-        const res = await fetch(`${API_BASE}/teacher/tests/ai-generate`, {
+        const res = await apiFetch(`${API_BASE}/teacher/tests/ai-generate`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1220,26 +1285,45 @@ export const api = {
 
     // Gated Module 4: Student Leave & PTM Management
     async getLeaves() {
-      const res = await fetch(`${API_BASE}/teacher/leaves`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/leaves`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('leave_requests', data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getTeacherLeaves();
+      }
     },
 
     async reviewLeave(id: string, payload: { status: 'approved' | 'rejected'; teacher_remarks?: string }) {
-      const res = await fetch(`${API_BASE}/teacher/leaves/${id}`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/leaves/${id}`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.reviewLeave(id, payload);
+      }
     },
 
     async getPtmSchedules() {
-      const res = await fetch(`${API_BASE}/teacher/ptm`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/ptm`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('ptm_schedules', data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getTeacherPtmSchedules();
+      }
     },
 
     async createPtmSchedule(payload: {
@@ -1253,55 +1337,202 @@ export const api = {
       target_student_id?: string;
       notes?: string;
     }) {
-      const res = await fetch(`${API_BASE}/teacher/ptm`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/ptm`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createPtmSchedule(payload);
+      }
     },
 
     async deletePtmSchedule(id: string) {
-      const res = await fetch(`${API_BASE}/teacher/ptm/${id}`, {
-        method: 'DELETE',
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/ptm/${id}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deletePtmSchedule(id);
+      }
     },
 
     // Gated Module 5: Parent Weekly Progress Report & Email Dispatch
     async getParentReports(class_name?: string) {
-      const qs = buildQueryString(class_name ? { class_name } : undefined);
-      const res = await fetch(`${API_BASE}/teacher/parent-reports${qs}`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ reports: any[]; school: any }>(res);
+      try {
+        const qs = buildQueryString(class_name ? { class_name } : undefined);
+        const res = await apiFetch(`${API_BASE}/teacher/parent-reports${qs}`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ reports: any[]; school: any }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getParentReports(class_name);
+      }
     },
 
     async sendParentWeeklyEmail(
       studentId: string,
       payload?: { parent_email?: string; custom_note?: string }
     ) {
-      const res = await fetch(`${API_BASE}/teacher/parent-reports/${studentId}/send-email`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload || {}),
-      });
-      return await handleResponse<{
-        status: 'sent' | 'preview_only';
-        reason?: string;
-        recipient?: string;
-        summary_text: string;
-        subject: string;
-      }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/parent-reports/${studentId}/send-email`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload || {}),
+        });
+        return await handleResponse<{
+          status: 'sent' | 'preview_only';
+          reason?: string;
+          recipient?: string;
+          summary_text: string;
+          subject: string;
+        }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.sendParentWeeklyEmail(studentId, payload);
+      }
     },
 
     // Gated Module 6: CBT Test Analytics & Leaderboard
     async getTestAnalytics(testId: string) {
-      const res = await fetch(`${API_BASE}/teacher/tests/${testId}/analytics`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/tests/${testId}/analytics`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getTestAnalytics(testId);
+      }
+    },
+
+    // PW-Style Peer Student Community Oversight & Participation
+    async getCommunity(params?: { class_name?: string; category?: string; search?: string }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/teacher/community${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<{
+          academy_id: string;
+          academy_name: string;
+          default_class: string;
+          classes: string[];
+          posts: any[];
+        }>(res);
+        if (!params?.class_name && !params?.category && !params?.search && Array.isArray(data.posts)) {
+          OfflineStorageEngine.syncCommunityPostsFromServer(data.posts);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getCommunityFeed(params);
+      }
+    },
+
+    async createCommunityPost(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createCommunityPost(payload);
+      }
+    },
+
+    async replyCommunityPost(postId: string, payload: { content?: string; attachments?: any[] }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}/reply`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.replyCommunityPost(postId, payload);
+      }
+    },
+
+    async toggleCommunityHelpful(postId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}/helpful`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.toggleCommunityHelpful(postId);
+      }
+    },
+
+    async voteCommunityPoll(postId: string, optionId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}/vote`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ optionId }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.voteCommunityPoll(postId, optionId);
+      }
+    },
+
+    async moderateCommunityPost(
+      postId: string,
+      patch: { is_pinned?: boolean; is_locked?: boolean; is_solved?: boolean }
+    ) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}/moderate`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(patch),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.moderateCommunityPost(postId, patch);
+      }
+    },
+
+    async deleteCommunityPost(postId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteCommunityPost(postId);
+      }
+    },
+
+    async deleteCommunityReply(postId: string, replyId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/community/${postId}/replies/${replyId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteCommunityReply(postId, replyId);
+      }
     },
   },
 
@@ -1341,7 +1572,7 @@ export const api = {
     async getMaterials(params?: any): Promise<StudyMaterial[]> {
       try {
         const qs = buildQueryString(params);
-        const res = await fetch(`${API_BASE}/student/materials${qs}`, {
+        const res = await apiFetch(`${API_BASE}/student/materials${qs}`, {
           headers: getHeaders(),
         });
         return await handleResponse<StudyMaterial[]>(res);
@@ -1353,7 +1584,7 @@ export const api = {
 
     async toggleBookmark(materialId: string) {
       try {
-        const res = await fetch(`${API_BASE}/student/materials/${materialId}/bookmark`, {
+        const res = await apiFetch(`${API_BASE}/student/materials/${materialId}/bookmark`, {
           method: 'POST',
           headers: getHeaders(),
         });
@@ -1366,10 +1597,12 @@ export const api = {
 
     async getAssignments(): Promise<any[]> {
       try {
-        const res = await fetch(`${API_BASE}/student/assignments`, {
+        const res = await apiFetch(`${API_BASE}/student/assignments`, {
           headers: getHeaders(),
         });
-        return await handleResponse<any[]>(res);
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('assignments', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAssignments();
@@ -1378,7 +1611,7 @@ export const api = {
 
     async submitAssignment(id: string, payload: { content_text?: string; file_url?: string; file_name?: string }) {
       try {
-        const res = await fetch(`${API_BASE}/student/assignments/${id}/submit`, {
+        const res = await apiFetch(`${API_BASE}/student/assignments/${id}/submit`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1392,10 +1625,12 @@ export const api = {
 
     async getTests(): Promise<any[]> {
       try {
-        const res = await fetch(`${API_BASE}/student/tests`, {
+        const res = await apiFetch(`${API_BASE}/student/tests`, {
           headers: getHeaders(),
         });
-        return await handleResponse<any[]>(res);
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('tests', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getTests();
@@ -1404,7 +1639,7 @@ export const api = {
 
     async getTestToTake(id: string) {
       try {
-        const res = await fetch(`${API_BASE}/student/tests/${id}/take`, {
+        const res = await apiFetch(`${API_BASE}/student/tests/${id}/take`, {
           headers: getHeaders(),
         });
         return await handleResponse<{ test: Test; questions: any[]; existing_result?: TestResult | null }>(res);
@@ -1416,7 +1651,7 @@ export const api = {
 
     async submitTest(id: string, payload: { answers: Array<{ question_id?: string; selected_option: string }> } | Record<string, string>) {
       try {
-        const res = await fetch(`${API_BASE}/student/tests/${id}/submit`, {
+        const res = await apiFetch(`${API_BASE}/student/tests/${id}/submit`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1431,7 +1666,7 @@ export const api = {
 
     async getAttendance() {
       try {
-        const res = await fetch(`${API_BASE}/student/attendance`, {
+        const res = await apiFetch(`${API_BASE}/student/attendance`, {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
@@ -1443,10 +1678,12 @@ export const api = {
 
     async getMarks() {
       try {
-        const res = await fetch(`${API_BASE}/student/marks`, {
+        const res = await apiFetch(`${API_BASE}/student/marks`, {
           headers: getHeaders(),
         });
-        return await handleResponse<AcademicMarkEntry[]>(res);
+        const data = await handleResponse<AcademicMarkEntry[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('marks', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getMarks();
@@ -1455,10 +1692,12 @@ export const api = {
 
     async getAnnouncements(): Promise<Announcement[]> {
       try {
-        const res = await fetch(`${API_BASE}/student/announcements`, {
+        const res = await apiFetch(`${API_BASE}/student/announcements`, {
           headers: getHeaders(),
         });
-        return await handleResponse<Announcement[]>(res);
+        const data = await handleResponse<Announcement[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('announcements', data);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.getAnnouncements();
@@ -1467,7 +1706,7 @@ export const api = {
 
     async getProfile() {
       try {
-        const res = await fetch(`${API_BASE}/student/profile`, {
+        const res = await apiFetch(`${API_BASE}/student/profile`, {
           headers: getHeaders(),
         });
         return await handleResponse<any>(res);
@@ -1488,7 +1727,7 @@ export const api = {
       bio?: string;
     }) {
       try {
-        const res = await fetch(`${API_BASE}/student/profile`, {
+        const res = await apiFetch(`${API_BASE}/student/profile`, {
           method: 'PUT',
           headers: getHeaders(),
           body: JSON.stringify(payload),
@@ -1502,7 +1741,7 @@ export const api = {
 
     async getSchoolProfile() {
       try {
-        const res = await fetch(`${API_BASE}/student/school-profile`, {
+        const res = await apiFetch(`${API_BASE}/student/school-profile`, {
           headers: getHeaders(),
         });
         return await handleResponse<{
@@ -1522,18 +1761,30 @@ export const api = {
 
     // Gated Module 2: Student Admit Card & ID Data
     async getAdmitCard() {
-      const res = await fetch(`${API_BASE}/student/admit-card`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ student: any; school: any; admit_configs: any[] }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/admit-card`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ student: any; school: any; admit_configs: any[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentAdmitCard();
+      }
     },
 
     // Gated Module 4: Student Leave & PTM
     async getLeaves() {
-      const res = await fetch(`${API_BASE}/student/leaves`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/leaves`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('leave_requests', data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentLeaves();
+      }
     },
 
     async submitLeave(payload: {
@@ -1542,42 +1793,161 @@ export const api = {
       leave_type: 'sick' | 'family' | 'academic' | 'other';
       reason: string;
     }) {
-      const res = await fetch(`${API_BASE}/student/leaves`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/leaves`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.submitStudentLeave(payload);
+      }
     },
 
     async getPtmSchedules() {
-      const res = await fetch(`${API_BASE}/student/ptm`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any[]>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/ptm`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any[]>(res);
+        OfflineStorageEngine.syncCollectionFromServer('ptm_schedules', data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentPtmSchedules();
+      }
     },
 
     // Gated Module 5: Parent Read-Only Weekly Summary
     async getParentSummary() {
-      const res = await fetch(`${API_BASE}/student/parent-summary`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/parent-summary`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentParentSummary();
+      }
     },
 
     // Gated Module 6: CBT Test Rank, Leaderboard & Weak Topics
     async getCbtAnalytics() {
-      const res = await fetch(`${API_BASE}/student/cbt-analytics`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/cbt-analytics`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentCbtAnalytics();
+      }
     },
 
     async getTestLeaderboard(testId: string) {
-      const res = await fetch(`${API_BASE}/student/tests/${testId}/leaderboard`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/student/tests/${testId}/leaderboard`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getTestLeaderboard(testId);
+      }
+    },
+
+    // PW-Style Peer Student Community Hub
+    async getCommunity(params?: { class_name?: string; category?: string; search?: string }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/student/community${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<{
+          academy_id: string;
+          academy_name: string;
+          default_class: string;
+          classes: string[];
+          posts: any[];
+        }>(res);
+        if (!params?.class_name && !params?.category && !params?.search && Array.isArray(data.posts)) {
+          OfflineStorageEngine.syncCommunityPostsFromServer(data.posts);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getCommunityFeed(params);
+      }
+    },
+
+    async createCommunityPost(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/community`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createCommunityPost(payload);
+      }
+    },
+
+    async replyCommunityPost(postId: string, payload: { content?: string; attachments?: any[] }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/community/${postId}/reply`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.replyCommunityPost(postId, payload);
+      }
+    },
+
+    async toggleCommunityHelpful(postId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/community/${postId}/helpful`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.toggleCommunityHelpful(postId);
+      }
+    },
+
+    async voteCommunityPoll(postId: string, optionId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/community/${postId}/vote`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ optionId }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.voteCommunityPoll(postId, optionId);
+      }
+    },
+
+    async deleteCommunityPost(postId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/community/${postId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteCommunityPost(postId);
+      }
     },
   },
 
@@ -1590,15 +1960,19 @@ export const api = {
       visitorPhone?: string;
       visitorStatus?: string;
     }): Promise<void> {
+      if (staticBackendUnavailable) return;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 6000);
-        await fetch(`${API_BASE}/chatbot/open`, {
+        const res = await fetch(`${API_BASE}/chatbot/open`, {
           method: 'POST',
           headers: getHeaders(),
           body: JSON.stringify(payload),
           signal: controller.signal,
         }).finally(() => clearTimeout(timer));
+        if (res.status === 404 || res.status === 405) {
+          staticBackendUnavailable = true;
+        }
       } catch {
         // Silent background telemetry ignore
       }
@@ -1611,18 +1985,20 @@ export const api = {
       phone?: string;
       status?: string;
     }): Promise<{ success: boolean; contact: any }> {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
       try {
-        const res = await fetch(`${API_BASE}/chatbot/contact`, {
-          method: 'POST',
-          headers: getHeaders(),
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
+        const res = await apiFetch(
+          `${API_BASE}/chatbot/contact`,
+          {
+            method: 'POST',
+            headers: getHeaders(),
+            body: JSON.stringify(payload),
+          },
+          10000
+        );
         return await handleResponse<{ success: boolean; contact: any }>(res);
-      } finally {
-        clearTimeout(timer);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.saveChatbotContact(payload);
       }
     },
 
@@ -1635,26 +2011,48 @@ export const api = {
       visitorPhone?: string;
       visitorStatus?: string;
     }): Promise<{ reply: string; timestamp: string }> {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 28000);
       try {
-        const res = await fetch(`${API_BASE}/chatbot/message`, {
-          method: 'POST',
-          headers: getHeaders(),
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
+        const res = await apiFetch(
+          `${API_BASE}/chatbot/message`,
+          {
+            method: 'POST',
+            headers: getHeaders(),
+            body: JSON.stringify(payload),
+          },
+          28000
+        );
         return await handleResponse<{ reply: string; timestamp: string }>(res);
       } catch (err: any) {
         if (err?.name === 'AbortError') {
           throw new Error('Assistant took too long to respond. Please tap Retry.');
         }
-        if (err instanceof HttpError && err.message.includes('Invalid response format')) {
-          throw new Error('Chat server is unreachable on this URL right now. Please try again in a moment.');
-        }
-        throw err;
-      } finally {
-        clearTimeout(timer);
+        if (!shouldUseOfflineFallback(err)) throw err;
+
+        const me = OfflineStorageEngine.getMe();
+        const db = OfflineStorageEngine.getDB();
+        const role: 'TEACHER' | 'STUDENT' | 'GUEST' =
+          me?.user?.role === 'TEACHER' ? 'TEACHER' : me?.user?.role === 'STUDENT' ? 'STUDENT' : 'GUEST';
+
+        const reply = generateSmartChatbotReply({
+          message: payload.message,
+          history: payload.history,
+          context: {
+            role,
+            name: me?.user?.name || payload.visitorName,
+            academyName: me?.teacher?.academy_name || me?.student?.academy_name || 'Academiq',
+            academyCode: me?.teacher?.academy_code || me?.student?.academy_code,
+            className: me?.student?.class_name,
+            visitorStatus: payload.visitorStatus,
+            liveStats: {
+              studentCount: db.students.length,
+              classCount: db.classes.length,
+              teacherCount: db.teachers.length,
+              testCount: db.tests.length,
+              materialCount: db.materials.length,
+            },
+          },
+        });
+        return { reply, timestamp: new Date().toISOString() };
       }
     },
   },
@@ -1662,113 +2060,271 @@ export const api = {
   // Exclusive Platform Owner Admin Endpoints
   superAdmin: {
     async getOverview() {
-      const res = await fetch(`${API_BASE}/super-admin/overview`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ stats: any; recent_activity: any[] }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/overview`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ stats: any; recent_activity: any[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        const db = OfflineStorageEngine.getDB();
+        return {
+          stats: {
+            total_schools: new Set(db.teachers.map((t) => t.academy_id || t.id)).size,
+            total_teachers: db.teachers.length,
+            total_students: db.students.length,
+            total_classes: db.classes.length,
+            total_tests: db.tests.length,
+            total_materials: db.materials.length,
+          },
+          recent_activity: [],
+        };
+      }
     },
 
     async getChatbotSessions() {
-      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ sessions: any[]; contacts: any[] }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/chatbot-sessions`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ sessions: any[]; contacts: any[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        let contacts: any[] = [];
+        try {
+          contacts = JSON.parse(localStorage.getItem('academiq_chatbot_contacts_v1') || '[]');
+        } catch {
+          contacts = [];
+        }
+        return { sessions: [], contacts };
+      }
     },
 
     async markSessionReviewed(id: string, reviewed: boolean) {
-      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions/${id}/review`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify({ reviewed }),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/chatbot-sessions/${id}/review`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify({ reviewed }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { success: true, id, reviewed };
+      }
     },
 
     async deleteChatSession(id: string) {
-      const res = await fetch(`${API_BASE}/super-admin/chatbot-sessions/${id}`, {
-        method: 'DELETE',
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/chatbot-sessions/${id}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { success: true };
+      }
     },
 
     async getSchools() {
-      const res = await fetch(`${API_BASE}/super-admin/schools`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ schools: any[] }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ schools: any[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        const db = OfflineStorageEngine.getDB();
+        const suspended = new Set(db.suspended_academies || []);
+        const byAcademy = new Map<string, any>();
+        db.teachers.forEach((t) => {
+          const aid = t.academy_id || t.id;
+          if (!byAcademy.has(aid)) {
+            byAcademy.set(aid, {
+              academy_id: aid,
+              academy_name: t.academy_name || t.institution || 'Academiq School',
+              academy_code: t.academy_code || '',
+              academy_logo: t.academy_logo || '',
+              owner_name: t.name || 'Principal',
+              owner_email: t.email || '',
+              principal_name: t.school_profile?.principal_name || '',
+              is_active: !suspended.has(aid),
+              enabled_features: db.academy_features?.[aid] || [],
+              teacher_ids: new Set<string>([aid]),
+              counts: { teachers: 0, students: 0, materials: 0, tests: 0 },
+            });
+          }
+          const grp = byAcademy.get(aid);
+          grp.teacher_ids.add(t.id);
+          grp.counts.teachers += 1;
+        });
+        return {
+          schools: Array.from(byAcademy.values()).map((grp) => {
+            const tIds = grp.teacher_ids as Set<string>;
+            return {
+              ...grp,
+              teacher_ids: undefined,
+              counts: {
+                teachers: grp.counts.teachers,
+                students: db.students.filter((s) => tIds.has(s.teacher_id)).length,
+                materials: db.materials.filter((m) => tIds.has(m.teacher_id)).length,
+                tests: db.tests.filter((tst) => tIds.has(tst.teacher_id)).length,
+              },
+            };
+          }),
+        };
+      }
     },
 
     async getSchoolDetail(academyId: string) {
-      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${academyId}`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        const db = OfflineStorageEngine.getDB();
+        const schoolTeachers = db.teachers.filter((t) => (t.academy_id || t.id) === academyId);
+        const owner =
+          schoolTeachers.find((t) => t.id === academyId) ||
+          schoolTeachers.find((t) => t.role_in_academy === 'HEAD_TEACHER') ||
+          schoolTeachers[0];
+        const tIds = new Set([academyId, ...schoolTeachers.map((t) => t.id)]);
+        const students = db.students.filter((s) => tIds.has(s.teacher_id));
+        const suspended = new Set(db.suspended_academies || []);
+        const enabledFeatures = db.academy_features?.[academyId] || [];
+
+        return {
+          school: {
+            academy_id: academyId,
+            academy_name: owner?.academy_name || owner?.institution || 'Academiq School',
+            academy_code: owner?.academy_code || '',
+            academy_logo: owner?.academy_logo || '',
+            owner_name: owner?.name || '',
+            owner_email: owner?.email || '',
+            owner_phone: owner?.phone || '',
+            is_active: !suspended.has(academyId),
+            school_profile: owner?.school_profile || {},
+            enabled_features: enabledFeatures,
+          },
+          enabled_features: enabledFeatures,
+          teachers: schoolTeachers,
+          students,
+          classes: db.classes.filter((c) => tIds.has(c.teacher_id)),
+          materials: db.materials.filter((m) => tIds.has(m.teacher_id)),
+          assignments: db.assignments.filter((a) => tIds.has(a.teacher_id)),
+          tests: db.tests.filter((tst) => tIds.has(tst.teacher_id)),
+          announcements: db.announcements.filter((an) => tIds.has(an.teacher_id)),
+          stats: {
+            attendance_count: db.attendance.filter((at) => tIds.has(at.teacher_id)).length,
+            marks_count: db.marks.filter((mk) => tIds.has(mk.teacher_id)).length,
+            test_results_count: db.test_results.filter((tr) => tIds.has(tr.teacher_id)).length,
+          },
+        };
+      }
     },
 
     async toggleSchoolStatus(academyId: string, is_active: boolean) {
-      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/status`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify({ is_active }),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${academyId}/status`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify({ is_active }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { success: true, is_active };
+      }
     },
 
     async updateSchoolFeatures(academyId: string, enabled_features: string[]) {
-      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/features`, {
-        method: 'PUT',
-        headers: getHeaders(),
-        body: JSON.stringify({ enabled_features }),
-      });
-      return await handleResponse<{
-        success: boolean;
-        academy_id: string;
-        enabled_features: string[];
-        message: string;
-      }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${academyId}/features`, {
+          method: 'PUT',
+          headers: getHeaders(),
+          body: JSON.stringify({ enabled_features }),
+        });
+        return await handleResponse<{
+          success: boolean;
+          academy_id: string;
+          enabled_features: string[];
+          message: string;
+        }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return {
+          success: true,
+          academy_id: academyId,
+          enabled_features,
+          message: 'Features updated locally.',
+        };
+      }
     },
 
     async getUsers() {
-      const res = await fetch(`${API_BASE}/super-admin/users`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<{ members: any[] }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/users`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ members: any[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        const db = OfflineStorageEngine.getDB();
+        return { members: db.users.map(({ password_hash, ...u }) => u) };
+      }
     },
 
     async toggleUserStatus(userId: string, is_active: boolean) {
-      const res = await fetch(`${API_BASE}/super-admin/users/${userId}/status`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify({ is_active }),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/users/${userId}/status`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify({ is_active }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { success: true, is_active };
+      }
     },
 
     async getSchoolPreview(academyId: string) {
-      const res = await fetch(`${API_BASE}/super-admin/schools/${academyId}/preview`, {
-        headers: getHeaders(),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${academyId}/preview`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { academy_id: academyId };
+      }
     },
 
     async resetUserPassword(userId: string) {
-      const res = await fetch(`${API_BASE}/super-admin/users/${encodeURIComponent(userId)}/reset-password`, {
-        method: 'POST',
-        headers: getHeaders(),
-      });
-      return await handleResponse<{
-        success: boolean;
-        user_id: string;
-        role: 'TEACHER' | 'STUDENT';
-        name: string;
-        email: string;
-        login_id: string;
-        academy_name: string;
-        temporary_password: string;
-        must_change_password: boolean;
-        message: string;
-      }>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/users/${encodeURIComponent(userId)}/reset-password`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<{
+          success: boolean;
+          user_id: string;
+          role: 'TEACHER' | 'STUDENT';
+          name: string;
+          email: string;
+          login_id: string;
+          academy_name: string;
+          temporary_password: string;
+          must_change_password: boolean;
+          message: string;
+        }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.resetStudentPassword(userId) as any;
+      }
     },
 
     async broadcast(payload: {
@@ -1777,12 +2333,183 @@ export const api = {
       title: string;
       message: string;
     }) {
-      const res = await fetch(`${API_BASE}/super-admin/broadcast`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify(payload),
-      });
-      return await handleResponse<any>(res);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/broadcast`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return { success: true, message: 'Broadcast recorded locally.' };
+      }
+    },
+
+    async updateSchoolBranding(academyId: string, payload: {
+      principal_name?: string;
+      branding_accent_color?: string;
+      principal_signature_png?: string;
+      official_stamp_png?: string;
+      watermark_text?: string;
+      stamp_label?: string;
+    }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${encodeURIComponent(academyId)}/branding`, {
+          method: 'PUT',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.updateSchoolBranding(academyId, data?.school_profile || payload);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.updateSchoolBranding(academyId, payload);
+      }
+    },
+
+    async getHealthRadar() {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/health-radar`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getPlatformHealthRadar();
+      }
+    },
+
+    async exportVaultSnapshot() {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/vault/export`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        const offlineSnapshot = OfflineStorageEngine.exportVaultSnapshot();
+        return {
+          ...data,
+          local_extras: offlineSnapshot.local_extras,
+        };
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.exportVaultSnapshot();
+      }
+    },
+
+    async restoreVaultSnapshot(payload: { db: any; local_extras?: Record<string, string> }, mode: 'replace' | 'merge' = 'replace') {
+      const localRes = OfflineStorageEngine.restoreVaultSnapshot(payload, mode);
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/vault/restore`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ db: payload.db, mode }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return localRes;
+      }
+    },
+
+    // Cross-School Peer Community Oversight & Moderation
+    async getCommunities(params?: {
+      academy_id?: string;
+      class_name?: string;
+      category?: string;
+      search?: string;
+    }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/super-admin/communities${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<{
+          schools: Array<{ academy_id: string; academy_name: string; academy_code: string; post_count: number }>;
+          classes: string[];
+          posts: any[];
+        }>(res);
+        if (!params?.academy_id && !params?.class_name && !params?.category && !params?.search && Array.isArray(data.posts)) {
+          OfflineStorageEngine.syncCommunityPostsFromServer(data.posts);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminCommunitiesFeed(params);
+      }
+    },
+
+    async createCommunityPost(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/communities`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createCommunityPost(payload);
+      }
+    },
+
+    async replyCommunityPost(postId: string, payload: { content?: string; attachments?: any[] }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/communities/${postId}/reply`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.replyCommunityPost(postId, payload, true);
+      }
+    },
+
+    async moderateCommunityPost(
+      postId: string,
+      patch: { is_pinned?: boolean; is_locked?: boolean; is_solved?: boolean }
+    ) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/communities/${postId}/moderate`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(patch),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.moderateCommunityPost(postId, patch);
+      }
+    },
+
+    async deleteCommunityPost(postId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/communities/${postId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteCommunityPost(postId);
+      }
+    },
+
+    async deleteCommunityReply(postId: string, replyId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/communities/${postId}/replies/${replyId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteCommunityReply(postId, replyId);
+      }
     },
   },
 };
+

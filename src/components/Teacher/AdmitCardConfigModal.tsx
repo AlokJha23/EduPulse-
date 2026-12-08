@@ -42,6 +42,10 @@ export const AdmitCardConfigModal: React.FC<AdmitCardConfigModalProps> = ({
     address: [teacher?.school_profile?.address, teacher?.school_profile?.city_state]
       .filter(Boolean)
       .join(', '),
+    branding_accent_color: teacher?.school_profile?.branding_accent_color,
+    principal_signature_png: teacher?.school_profile?.principal_signature_png,
+    official_stamp_png: teacher?.school_profile?.official_stamp_png,
+    watermark_text: teacher?.school_profile?.watermark_text,
   };
 
   useEffect(() => {
@@ -112,9 +116,9 @@ export const AdmitCardConfigModal: React.FC<AdmitCardConfigModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 animate-in fade-in zoom-in-95">
-        <div className="p-5 bg-[#22194D] text-white flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-4 overflow-y-auto">
+      <div className="w-full max-w-3xl glass-modal rounded-2xl overflow-hidden my-6 animate-in fade-in zoom-in-95">
+        <div className="p-5 bg-gradient-to-r from-indigo-800 to-indigo-950 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <IdCard className="w-5 h-5 text-emerald-300" />
             <div>
@@ -303,7 +307,7 @@ export const AdmitCardConfigModal: React.FC<AdmitCardConfigModalProps> = ({
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#22194D] text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving ? 'Publishing...' : `Publish Admit Cards (${configs.length} saved)`}

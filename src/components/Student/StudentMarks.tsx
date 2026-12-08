@@ -8,13 +8,20 @@ import { Award, Download, TrendingUp, CheckCircle2 } from 'lucide-react';
 export const StudentMarks: React.FC = () => {
   const { student } = useAuth();
   const [marks, setMarks] = useState<AcademicMarkEntry[]>([]);
+  const [schoolBrand, setSchoolBrand] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadMarks() {
       try {
         setLoading(true);
-        const data: any = await api.student.getMarks();
+        const [data, spRes]: [any, any] = await Promise.all([
+          api.student.getMarks(),
+          api.student.getSchoolProfile().catch(() => null),
+        ]);
+        if (spRes?.school_profile) {
+          setSchoolBrand(spRes.school_profile);
+        }
         if (Array.isArray(data)) {
           setMarks(data);
         } else if (data && Array.isArray(data.academic_marks)) {
@@ -73,7 +80,13 @@ export const StudentMarks: React.FC = () => {
         grade: m.grade,
       })),
       teacherName: 'Faculty Educator',
-      institution: 'Academiq Academy',
+      institution: schoolBrand?.academy_name || student.academy_name || 'Academiq Academy',
+      institutionLogo: schoolBrand?.academy_logo || student.academy_logo,
+      accentColor: schoolBrand?.branding_accent_color,
+      principalName: schoolBrand?.principal_name,
+      principalSignaturePng: schoolBrand?.principal_signature_png,
+      officialStampPng: schoolBrand?.official_stamp_png,
+      watermarkText: schoolBrand?.watermark_text,
     });
   };
 
@@ -104,12 +117,12 @@ export const StudentMarks: React.FC = () => {
       </div>
 
       {/* Overview Card */}
-      <div className="bg-gradient-to-r from-slate-900 to-indigo-950 p-6 rounded-2xl text-white shadow-md flex flex-wrap items-center justify-between gap-4">
+      <div className="glass-hero-teacher p-6 rounded-3xl text-white flex flex-wrap items-center justify-between gap-4">
         <div>
-          <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block">
+          <span className="text-[10px] font-bold text-indigo-200 uppercase tracking-wider block">
             Overall Academic Standing
           </span>
-          <div className="text-3xl font-black font-mono mt-1 flex items-baseline gap-2">
+          <div className="text-3xl font-black font-mono tabular-nums mt-1 flex items-baseline gap-2">
             <span>{safeMarks.length > 0 ? `${overallPercentage}%` : 'N/A'}</span>
             {safeMarks.length > 0 && (
               <span className="text-sm font-semibold text-indigo-200">

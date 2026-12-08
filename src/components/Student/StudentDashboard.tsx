@@ -17,6 +17,7 @@ import {
   Eye,
   Building2,
   ShieldCheck,
+  MessagesSquare,
 } from 'lucide-react';
 import { NotesViewerModal } from '../Common/NotesViewerModal';
 import { isSuperAdminUser } from '../../utils/rbac';
@@ -91,17 +92,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
   return (
     <div className="space-y-6 animate-in fade-in duration-150">
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 via-teal-900 to-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="glass-hero-student rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden">
         <div className="relative z-10 max-w-2xl flex items-start gap-4">
           <img
             src={student?.academy_logo || '/logo.png'}
             alt={student?.academy_name || 'School Logo'}
             referrerPolicy="no-referrer"
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white p-1 shadow-lg ring-2 ring-white/20 shrink-0"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-contain bg-white/95 p-1 shadow-lg ring-2 ring-white/30 shrink-0"
           />
           <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-emerald-200 text-xs font-medium mb-2.5">
-              <Building2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-emerald-100 text-xs font-medium mb-2.5">
+              <Building2 className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
               <span className="font-semibold truncate">{student?.academy_name || 'Academiq Campus'}</span>
               {student?.academy_code && (
                 <span className="bg-amber-400 text-emerald-950 font-mono font-bold px-1.5 py-0.5 rounded text-[10px] ml-1 shrink-0">
@@ -112,7 +113,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               Welcome back, {student?.name || 'Student'}!
             </h1>
-            <p className="text-emerald-100 text-xs sm:text-sm mt-1.5 leading-relaxed">
+            <p className="text-emerald-100/90 text-xs sm:text-sm mt-1.5 leading-relaxed">
               {student?.academy_name ? `${student.academy_name} • ` : ''}
               {student?.class_name} • Section {student?.section} (Roll #{student?.roll_number}) • Student ID:{' '}
               <span className="font-mono font-bold text-amber-200">{student?.student_id}</span>
@@ -120,14 +121,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
           </div>
         </div>
 
-        {/* Attendance pill on right */}
-        <div className="hidden sm:flex absolute right-6 top-1/2 -translate-y-1/2 bg-white/10 backdrop-blur-md border border-white/10 rounded-xl p-4 items-center gap-4">
+        {/* Attendance frosted card on right */}
+        <div className="hidden sm:flex absolute right-6 top-1/2 -translate-y-1/2 bg-white/15 backdrop-blur-xl border border-white/25 rounded-2xl p-4 items-center gap-4 shadow-lg">
           <div className="text-right">
-            <span className="block text-2xl font-black text-emerald-300">{attendancePercent}%</span>
+            <span className="block text-2xl font-black text-emerald-300 tabular-nums">{attendancePercent}%</span>
             <span className="text-[11px] text-emerald-100">Attendance Rate</span>
           </div>
-          <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-400 flex items-center justify-center">
-            <CalendarCheck className="w-5 h-5 text-emerald-300" />
+          <div className="w-10 h-10 rounded-full bg-emerald-400/20 border border-emerald-300/60 flex items-center justify-center">
+            <CalendarCheck className="w-5 h-5 text-emerald-200" />
           </div>
         </div>
       </div>
@@ -136,10 +137,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
       {isSuperAdmin && (
         <div
           id="student-dashboard-admin-banner"
-          className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-2xl p-4 sm:p-5 border border-emerald-700/60 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="glass-hero-admin text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start sm:items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0 backdrop-blur-sm">
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
@@ -151,7 +152,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
                   Owner Only
                 </span>
               </div>
-              <p className="text-xs text-emerald-100/80 mt-0.5">
+              <p className="text-xs text-emerald-100/85 mt-0.5">
                 Inspect registered schools, teachers, students, active/deactive controls, and chatbot conversations.
               </p>
             </div>
@@ -161,7 +162,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
             id="btn-student-dashboard-open-admin-console"
             type="button"
             onClick={() => onNavigate('platform-admin')}
-            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            className="px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Open Admin Control Center</span>
@@ -170,21 +171,51 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         </div>
       )}
 
+      {/* Peer Student Community Hub Quick Card */}
+      <div
+        onClick={() => onNavigate('community')}
+        className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-emerald-300/60"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-800 border border-emerald-300/60 flex items-center justify-center shrink-0">
+            <MessagesSquare className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-extrabold text-slate-900">Student Peer Community</h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                Class Rooms &amp; All School
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Share handwritten notes, photos, PDFs, audio, polls &amp; help classmates — monitored by teachers &amp; admin.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors self-start sm:self-auto shrink-0"
+        >
+          <span>Open Community</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
       {/* 4 Primary Quick Action / Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Study Notes */}
         <div
           onClick={() => onNavigate('notes')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-emerald-300 transition-all cursor-pointer group"
+          className="glass-card glass-card-hover p-5 rounded-2xl cursor-pointer group"
         >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Study Notes</span>
             <BookOpen className="w-4 h-4 text-blue-500 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-extrabold text-slate-900">
+          <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
             {materialsCount} Available
           </div>
-          <div className="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-1">
+          <div className="text-[11px] text-emerald-700 font-medium mt-1 flex items-center gap-1">
             <span>Explore library</span>
             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
           </div>
@@ -193,13 +224,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         {/* Pending Homework */}
         <div
           onClick={() => onNavigate('assignments')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-amber-300 transition-all cursor-pointer group"
+          className="glass-card glass-card-hover p-5 rounded-2xl cursor-pointer group"
         >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Pending Tasks</span>
             <FileCheck2 className="w-4 h-4 text-amber-500 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-extrabold text-amber-600">
+          <div className="text-2xl font-extrabold text-amber-600 tabular-nums">
             {pendingTasksCount} To Submit
           </div>
           <div className="text-[11px] text-amber-700 font-medium mt-1 flex items-center gap-1">
@@ -211,13 +242,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         {/* Online Tests */}
         <div
           onClick={() => onNavigate('tests')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-purple-300 transition-all cursor-pointer group"
+          className="glass-card glass-card-hover p-5 rounded-2xl cursor-pointer group"
         >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Online Tests</span>
             <HelpCircle className="w-4 h-4 text-purple-500 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-extrabold text-purple-600">
+          <div className="text-2xl font-extrabold text-purple-600 tabular-nums">
             {upcomingTestsCount} Tests
           </div>
           <div className="text-[11px] text-purple-700 font-medium mt-1 flex items-center gap-1">
@@ -229,13 +260,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         {/* Attendance Summary */}
         <div
           onClick={() => onNavigate('attendance')}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs hover:border-emerald-300 transition-all cursor-pointer group"
+          className="glass-card glass-card-hover p-5 rounded-2xl cursor-pointer group"
         >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
+          <div className="flex items-center justify-between text-slate-600 mb-2">
             <span className="text-xs font-semibold">Attendance</span>
             <CalendarCheck className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl font-extrabold text-emerald-600">
+          <div className="text-2xl font-extrabold text-emerald-600 tabular-nums">
             {attendancePercent}%
           </div>
           <div className="text-[11px] text-emerald-700 font-medium mt-1 flex items-center gap-1">

@@ -109,14 +109,14 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-slate-900/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-slate-950/45 backdrop-blur-md p-4"
     >
       <div
         id="global-search-modal-card"
-        className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-xl glass-modal rounded-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
       >
-        <div className="p-4 border-b border-slate-200 flex items-center gap-3">
-          <Search className="w-5 h-5 text-slate-400 shrink-0" />
+        <div className="p-4 border-b border-slate-200/60 flex items-center gap-3 bg-white/40">
+          <Search className="w-5 h-5 text-slate-500 shrink-0" />
           <input
             ref={inputRef}
             id="global-search-input"
@@ -124,7 +124,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search students, study notes, homework, announcements..."
-            className="w-full text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
+            className="w-full text-sm text-slate-900 placeholder-slate-400 bg-transparent focus:outline-none"
           />
           {query && (
             <button
@@ -138,7 +138,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-xs px-2 py-1 bg-slate-100 text-slate-500 rounded hover:bg-slate-200 cursor-pointer"
+            className="text-xs px-2 py-1 bg-white/75 border border-white/80 text-slate-600 rounded-lg hover:bg-white cursor-pointer"
           >
             ESC
           </button>
@@ -146,9 +146,9 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
         <div className="max-h-96 overflow-y-auto p-2">
           {loading ? (
-            <div className="p-6 text-center text-xs text-slate-400">Searching records...</div>
+            <div className="p-6 text-center text-xs text-slate-500">Searching records...</div>
           ) : query && results.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">
+            <div className="p-8 text-center text-xs text-slate-500">
               No matching records found for "{query}"
             </div>
           ) : results.length > 0 ? (
@@ -158,10 +158,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   key={`${item.type}-${item.id}`}
                   type="button"
                   onClick={() => handleSelect(item)}
-                  className="w-full p-2.5 rounded-xl hover:bg-slate-100 text-left flex items-center justify-between transition-colors group cursor-pointer"
+                  className="w-full p-2.5 rounded-xl hover:bg-white/70 text-left flex items-center justify-between transition-colors group cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="p-2 rounded-lg bg-slate-100 group-hover:bg-white border border-slate-200/60">
+                    <div className="p-2 rounded-lg bg-white/75 group-hover:bg-white border border-white/80">
                       {getIcon(item.type)}
                     </div>
                     <div>

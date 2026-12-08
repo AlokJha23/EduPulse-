@@ -93,22 +93,22 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       <div
         id="notifications-backdrop"
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs"
+        className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-md"
       />
 
       {/* Notification Modal Card */}
       <div
         id="notifications-dropdown-menu"
-        className="fixed top-16 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="fixed top-16 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 max-w-md glass-modal rounded-3xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
       >
-        <div className="p-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-3.5 bg-white/50 border-b border-slate-200/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+            <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-600">
               <Bell className="w-4 h-4" />
             </div>
             <div>
               <span className="text-xs font-bold text-slate-900">Notifications</span>
-              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-bold">
+              <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 font-bold tabular-nums">
                 {notifications.filter((n) => !n.is_read).length} new
               </span>
             </div>
@@ -129,7 +129,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               id="close-notifications-btn"
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white/60 transition-colors cursor-pointer"
               aria-label="Close notifications"
             >
               <X className="w-4 h-4" />
@@ -137,12 +137,12 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
           </div>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+        <div className="max-h-96 overflow-y-auto divide-y divide-slate-200/50">
           {loading ? (
-            <div className="p-6 text-center text-xs text-slate-400">Loading notifications...</div>
+            <div className="p-6 text-center text-xs text-slate-500">Loading notifications...</div>
           ) : notifications.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">
-              <Bell className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-50" />
+            <div className="p-8 text-center text-xs text-slate-500">
+              <Bell className="w-8 h-8 text-slate-400 mx-auto mb-2 opacity-50" />
               <span>No notifications right now.</span>
             </div>
           ) : (
@@ -151,10 +151,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 key={item.id}
                 onClick={() => handleMarkAsRead(item.id, item)}
                 className={`p-3 text-xs transition-colors flex items-start gap-3 cursor-pointer ${
-                  item.is_read ? 'bg-white hover:bg-slate-50' : 'bg-indigo-50/50 hover:bg-indigo-50/80 font-medium'
+                  item.is_read ? 'hover:bg-white/60' : 'bg-indigo-500/10 hover:bg-indigo-500/15 font-medium'
                 }`}
               >
-                <div className="mt-0.5 p-1.5 rounded-lg bg-slate-100 shrink-0">
+                <div className="mt-0.5 p-1.5 rounded-lg bg-white/75 border border-white/80 shrink-0">
                   {getIcon(item.type)}
                 </div>
                 <div className="flex-1">

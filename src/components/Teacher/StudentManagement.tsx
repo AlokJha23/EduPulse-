@@ -779,6 +779,10 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
                           academy_logo: teacher?.academy_logo,
                           principal_name: teacher?.school_profile?.principal_name,
                           contact_phone: teacher?.school_profile?.contact_phone || teacher?.phone,
+                          branding_accent_color: teacher?.school_profile?.branding_accent_color,
+                          principal_signature_png: teacher?.school_profile?.principal_signature_png,
+                          official_stamp_png: teacher?.school_profile?.official_stamp_png,
+                          watermark_text: teacher?.school_profile?.watermark_text,
                         })
                       }
                       className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
@@ -810,6 +814,11 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
                         teacherName: teacher?.name || 'Educator',
                         institution: teacher?.academy_name || teacher?.institution || 'Academic Institute',
                         institutionLogo: teacher?.academy_logo,
+                        accentColor: teacher?.school_profile?.branding_accent_color,
+                        principalName: teacher?.school_profile?.principal_name,
+                        principalSignaturePng: teacher?.school_profile?.principal_signature_png,
+                        officialStampPng: teacher?.school_profile?.official_stamp_png,
+                        watermarkText: teacher?.school_profile?.watermark_text,
                       })
                     }
                     className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"

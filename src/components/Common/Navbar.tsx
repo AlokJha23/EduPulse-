@@ -70,14 +70,14 @@ export const Navbar: React.FC<NavbarProps> = ({
   const schoolLogo = (isTeacher ? teacher?.academy_logo : student?.academy_logo) || '/logo.png';
 
   return (
-    <header className="sticky top-0 z-30 bg-white border-b border-slate-200 h-16 px-4 sm:px-6 flex items-center justify-between shadow-xs select-none">
+    <header className="sticky top-0 z-30 glass-nav border-b h-16 px-4 sm:px-6 flex items-center justify-between select-none">
       {/* Left: Mobile hamburger & School Branding (Top Corner) */}
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 md:flex-initial">
         <button
           id="toggle-sidebar-btn"
           type="button"
           onClick={onToggleSidebar}
-          className="lg:hidden p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer shrink-0"
+          className="lg:hidden p-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-white/60 active:scale-95 transition-all cursor-pointer shrink-0"
           aria-label="Toggle navigation menu"
         >
           {isSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -88,14 +88,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           type="button"
           onClick={onOpenSchoolProfile}
           title="Open School / Tuition Profile"
-          className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity cursor-pointer"
+          className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
         >
           <img
             id="navbar-school-logo"
             src={schoolLogo}
             alt={`${schoolName} Logo`}
             referrerPolicy="no-referrer"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-contain p-0.5 shadow-sm shrink-0 bg-white ring-1 ring-slate-200"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-contain p-0.5 shadow-sm shrink-0 bg-white/85 backdrop-blur-sm ring-1 ring-white/80"
           />
           <div className="min-w-0 max-w-[210px] sm:max-w-[300px] lg:max-w-[380px]">
             <span
@@ -105,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               {schoolName}
             </span>
-            <span className="block text-[10px] sm:text-[11px] font-medium text-slate-500 truncate">
+            <span className="block text-[10px] sm:text-[11px] font-medium text-slate-600 truncate">
               {isTeacher
                 ? teacher?.academy_code
                   ? `School Code: ${teacher.academy_code}`
@@ -124,13 +124,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           id="global-search-trigger-btn"
           type="button"
           onClick={onOpenSearch}
-          className="w-full flex items-center justify-between px-3.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 text-xs hover:bg-slate-100 hover:border-slate-300 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between px-3.5 py-1.5 rounded-xl border border-white/70 bg-white/50 backdrop-blur-md text-slate-500 text-xs hover:bg-white/75 hover:border-indigo-300/60 transition-all shadow-2xs cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <Search className="w-3.5 h-3.5 text-slate-400" />
+            <Search className="w-3.5 h-3.5 text-slate-500" />
             <span>Search notes, students, assignments, tests...</span>
           </span>
-          <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-200 rounded text-slate-500 shadow-2xs">
+          <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white/75 border border-white/80 rounded text-slate-600 shadow-2xs">
             ⌘K
           </kbd>
         </button>
@@ -188,7 +188,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="md:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+          className="md:hidden p-2 rounded-xl text-slate-700 hover:bg-white/60 cursor-pointer"
           aria-label="Search"
         >
           <Search className="w-5 h-5" />
@@ -200,7 +200,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             id="notifications-bell-btn"
             type="button"
             onClick={onOpenNotifications}
-            className="p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 active:scale-95 transition-all relative cursor-pointer"
+            className="p-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-white/60 active:scale-95 transition-all relative cursor-pointer"
             aria-label="Notifications"
           >
             <Bell className="w-5 h-5" />
@@ -216,14 +216,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             id="user-profile-menu-btn"
             type="button"
             onClick={() => setShowUserMenu(!showUserMenu)}
-            className="flex items-center gap-2.5 p-1 rounded-lg hover:bg-slate-100 transition-colors text-left cursor-pointer"
+            className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-white/60 transition-colors text-left cursor-pointer"
           >
             {user?.profile_photo ? (
               <img
                 src={user.profile_photo}
                 alt={displayName}
                 referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200"
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-white/80"
               />
             ) : (
               <div
@@ -238,7 +238,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="block text-xs font-semibold text-slate-900 leading-tight">
                 {displayName}
               </span>
-              <span className="block text-[11px] text-slate-500 leading-tight truncate max-w-[140px]">
+              <span className="block text-[11px] text-slate-600 leading-tight truncate max-w-[140px]">
                 {isTeacher
                   ? teacher?.subject || 'All Subjects'
                   : `${student?.class_name || 'Class'} (${student?.student_id || ''})`}
@@ -255,12 +255,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
               <div
                 id="user-profile-dropdown"
-                className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1.5 text-xs text-slate-700 z-50 animate-in fade-in slide-in-from-top-1"
+                className="absolute right-0 mt-2 w-56 glass-modal rounded-2xl py-1.5 text-xs text-slate-700 z-50 animate-in fade-in slide-in-from-top-1"
               >
-                <div className="px-3 py-2 border-b border-slate-100">
+                <div className="px-3 py-2 border-b border-slate-200/60">
                   <p className="font-semibold text-slate-900">{displayName}</p>
                   <p className="text-slate-500 text-[11px] truncate">{user?.email}</p>
-                  <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
+                  <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-white/70 border border-white/80 text-slate-700">
                     {isTeacher ? (
                       <Shield className="w-3 h-3 text-indigo-600" />
                     ) : (

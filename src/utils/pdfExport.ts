@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { hexToRgbTuple } from './schoolBranding';
 
 export function exportToCSV(filename: string, rows: Record<string, any>[]) {
   if (!rows || !rows.length) return;
@@ -31,7 +32,7 @@ export function exportToCSV(filename: string, rows: Record<string, any>[]) {
   document.body.removeChild(link);
 }
 
-async function normalizeLogoToPngDataUrl(dataUrl?: string): Promise<string | null> {
+async function normalizeLogoToPngDataUrl(dataUrl?: string, preserveAlpha = false): Promise<string | null> {
   if (!dataUrl || typeof window === 'undefined') return null;
   if (dataUrl.startsWith('data:image/png')) return dataUrl;
   return new Promise<string | null>((resolve) => {
@@ -39,7 +40,7 @@ async function normalizeLogoToPngDataUrl(dataUrl?: string): Promise<string | nul
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const size = 128;
+        const size = preserveAlpha ? 200 : 128;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -48,9 +49,14 @@ async function normalizeLogoToPngDataUrl(dataUrl?: string): Promise<string | nul
           resolve(null);
           return;
         }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, size, size);
-        const scale = Math.min((size - 12) / (img.width || size), (size - 12) / (img.height || size));
+        if (!preserveAlpha) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, size, size);
+        } else {
+          ctx.clearRect(0, 0, size, size);
+        }
+        const pad = preserveAlpha ? 4 : 12;
+        const scale = Math.min((size - pad) / (img.width || size), (size - pad) / (img.height || size));
         const w = (img.width || size) * scale;
         const h = (img.height || size) * scale;
         ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
@@ -77,14 +83,36 @@ export async function generateStudentReportCardPDF(data: {
   teacherName: string;
   institution: string;
   institutionLogo?: string;
+  accentColor?: string;
+  principalName?: string;
+  principalSignaturePng?: string;
+  officialStampPng?: string;
+  watermarkText?: string;
 }) {
   const doc = new jsPDF();
+  const [r, g, b] = hexToRgbTuple(data.accentColor, [89, 33, 62]);
 
-  // Header styling
-  doc.setFillColor(30, 41, 59); // Slate-800
+  // Subtle background watermark if configured
+  if (data.watermarkText && data.watermarkText.trim()) {
+    doc.setTextColor(238, 236, 242);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(34);
+    doc.text(data.watermarkText.trim().toUpperCase().slice(0, 28), 105, 168, {
+      align: 'center',
+      angle: 35,
+    } as any);
+  }
+
+  // Header styling with per-school accent theme
+  doc.setFillColor(r, g, b);
   doc.rect(0, 0, 210, 38, 'F');
 
-  const pngLogo = await normalizeLogoToPngDataUrl(data.institutionLogo);
+  const [pngLogo, stampPng, sigPng] = await Promise.all([
+    normalizeLogoToPngDataUrl(data.institutionLogo, false),
+    normalizeLogoToPngDataUrl(data.officialStampPng, true),
+    normalizeLogoToPngDataUrl(data.principalSignaturePng, true),
+  ]);
+
   if (pngLogo) {
     try {
       doc.setFillColor(255, 255, 255);
@@ -98,7 +126,7 @@ export async function generateStudentReportCardPDF(data: {
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(18);
   doc.setFont('helvetica', 'bold');
-  doc.text(data.institution || 'ACADEMIQ ACADEMY', 105, 16, { align: 'center' });
+  doc.text((data.institution || 'ACADEMIQ ACADEMY').toUpperCase(), 105, 16, { align: 'center' });
 
   doc.setFontSize(11);
   doc.setFont('helvetica', 'normal');
@@ -143,11 +171,11 @@ export async function generateStudentReportCardPDF(data: {
 
   // Table Headers
   let yPos = 94;
-  doc.setFillColor(241, 245, 249);
+  doc.setFillColor(r, g, b);
   doc.rect(14, yPos, 182, 9, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.setTextColor(51, 65, 85);
+  doc.setTextColor(255, 255, 255);
   doc.text('SUBJECT', 18, yPos + 6);
   doc.text('EXAM / ASSESSMENT', 70, yPos + 6);
   doc.text('OBTAINED', 125, yPos + 6);
@@ -177,19 +205,35 @@ export async function generateStudentReportCardPDF(data: {
     yPos += 9;
   }
 
-  // Footer / Signatures
-  yPos = Math.max(yPos + 25, 230);
+  // Footer / Signatures & Official Round Seal
+  yPos = Math.max(yPos + 28, 232);
+  if (stampPng) {
+    try {
+      doc.addImage(stampPng, 'PNG', 112, yPos - 24, 24, 24);
+    } catch {
+      // ignore
+    }
+  }
+  if (sigPng) {
+    try {
+      doc.addImage(sigPng, 'PNG', 140, yPos - 16, 40, 15);
+    } catch {
+      // ignore
+    }
+  }
+
   doc.setDrawColor(148, 163, 184);
   doc.line(18, yPos, 80, yPos);
   doc.line(130, yPos, 192, yPos);
 
   doc.setFontSize(9);
+  doc.setTextColor(30, 41, 59);
   doc.text(`Instructor: ${data.teacherName}`, 18, yPos + 6);
-  doc.text('Head of Department / Seal', 130, yPos + 6);
+  doc.text(data.principalName ? `Principal: ${data.principalName}` : 'Principal / Official Seal', 130, yPos + 6);
 
   doc.setFontSize(8);
   doc.setTextColor(148, 163, 184);
-  doc.text(`Generated securely by Academiq Management Suite on ${new Date().toLocaleDateString()}`, 105, 280, { align: 'center' });
+  doc.text(`Generated securely by ${data.institution || 'Academiq'} Management Suite on ${new Date().toLocaleDateString()}`, 105, 280, { align: 'center' });
 
   doc.save(`${data.studentName.replace(/\s+/g, '_')}_ReportCard.pdf`);
 }

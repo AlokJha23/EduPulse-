@@ -218,11 +218,12 @@ export const LoginView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between selection:bg-indigo-500 selection:text-white">
-      {/* Background decoration */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none z-0 opacity-20">
-        <div className="absolute -top-40 -left-40 w-96 h-96 rounded-full bg-indigo-500 blur-3xl" />
-        <div className="absolute top-1/3 -right-40 w-96 h-96 rounded-full bg-emerald-500 blur-3xl" />
+    <div className="min-h-screen glass-ambient-dark relative overflow-hidden text-slate-100 flex flex-col justify-between selection:bg-indigo-500 selection:text-white">
+      {/* Background Ambient Glowing Orbs */}
+      <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+        <div className="glass-orb absolute -top-36 -left-32 w-[460px] h-[460px] rounded-full bg-rose-400/25 blur-3xl" />
+        <div className="glass-orb-delayed absolute top-1/4 -right-32 w-[440px] h-[440px] rounded-full bg-emerald-400/22 blur-3xl" />
+        <div className="glass-orb absolute -bottom-36 left-1/3 w-[420px] h-[420px] rounded-full bg-amber-300/18 blur-3xl" />
       </div>
 
       {/* Header */}
@@ -232,16 +233,16 @@ export const LoginView: React.FC = () => {
             src="/logo.png"
             alt="Academiq Logo"
             referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-xl object-cover shadow-lg shadow-indigo-500/30 bg-white"
+            className="w-10 h-10 rounded-xl object-cover shadow-lg shadow-indigo-500/30 bg-white/95 ring-1 ring-white/40"
           />
           <div>
             <span className="text-xl font-bold tracking-tight text-white">Academiq</span>
-            <span className="block text-xs font-medium text-slate-400">Education Suite</span>
+            <span className="block text-xs font-medium text-slate-300">Education Suite</span>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400 bg-slate-800/80 backdrop-blur border border-slate-700 px-3 py-1.5 rounded-full">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+        <div className="hidden sm:flex items-center gap-2 text-xs text-slate-200 glass-dark-card px-3.5 py-1.5 rounded-full">
+          <ShieldCheck className="w-4 h-4 text-emerald-300" />
           <span>Role-Based Secure Portal</span>
         </div>
       </header>
@@ -250,55 +251,55 @@ export const LoginView: React.FC = () => {
       <main className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 grid lg:grid-cols-12 gap-8 items-center">
         {/* Left Column: Platform Features Overview */}
         <div className="lg:col-span-6 space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-500/30 text-indigo-300 text-xs font-medium">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-indigo-500/20 backdrop-blur-md border border-indigo-300/30 text-indigo-200 text-xs font-medium">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Academic Management & Learning Portal</span>
+            <span>Academic Management &amp; Learning Portal</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-tight">
             Academic Excellence, <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-emerald-400">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-amber-200 to-emerald-300">
               Seamlessly Synchronized.
             </span>
           </h1>
 
-          <p className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-lg">
+          <p className="text-slate-200/85 text-sm sm:text-base leading-relaxed max-w-lg">
             A comprehensive institutional platform designed for educators to organize classes, manage student rosters, publish study materials, record attendance, and evaluate examinations.
           </p>
 
           {/* Key Platform Modules */}
           <div className="grid grid-cols-2 gap-3 pt-2">
-            <div className="p-3.5 rounded-xl bg-slate-800/80 border border-slate-700/80">
-              <BookOpen className="w-5 h-5 text-indigo-400 mb-2" />
-              <h3 className="text-xs font-bold text-slate-200">Study Notes Library</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Organized by subject, chapter & topic</p>
+            <div className="p-4 rounded-2xl glass-dark-card hover:border-white/30 transition-all">
+              <BookOpen className="w-5 h-5 text-indigo-300 mb-2" />
+              <h3 className="text-xs font-bold text-white">Study Notes Library</h3>
+              <p className="text-[11px] text-slate-300/80 mt-0.5">Organized by subject, chapter &amp; topic</p>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-800/80 border border-slate-700/80">
-              <CalendarCheck className="w-5 h-5 text-emerald-400 mb-2" />
-              <h3 className="text-xs font-bold text-slate-200">Daily Attendance</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Quick roll call & monthly reports</p>
+            <div className="p-4 rounded-2xl glass-dark-card hover:border-white/30 transition-all">
+              <CalendarCheck className="w-5 h-5 text-emerald-300 mb-2" />
+              <h3 className="text-xs font-bold text-white">Daily Attendance</h3>
+              <p className="text-[11px] text-slate-300/80 mt-0.5">Quick roll call &amp; monthly reports</p>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-800/80 border border-slate-700/80">
-              <ClipboardList className="w-5 h-5 text-amber-400 mb-2" />
-              <h3 className="text-xs font-bold text-slate-200">Assignments & Quizzes</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Timed tests with automated grading</p>
+            <div className="p-4 rounded-2xl glass-dark-card hover:border-white/30 transition-all">
+              <ClipboardList className="w-5 h-5 text-amber-300 mb-2" />
+              <h3 className="text-xs font-bold text-white">Assignments &amp; Quizzes</h3>
+              <p className="text-[11px] text-slate-300/80 mt-0.5">Timed tests with automated grading</p>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-800/80 border border-slate-700/80">
-              <Award className="w-5 h-5 text-rose-400 mb-2" />
-              <h3 className="text-xs font-bold text-slate-200">Marks & Report Cards</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Academic tracking with PDF exports</p>
+            <div className="p-4 rounded-2xl glass-dark-card hover:border-white/30 transition-all">
+              <Award className="w-5 h-5 text-rose-300 mb-2" />
+              <h3 className="text-xs font-bold text-white">Marks &amp; Report Cards</h3>
+              <p className="text-[11px] text-slate-300/80 mt-0.5">Academic tracking with PDF exports</p>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Dynamic Authentication Card */}
+        {/* Right Column: Dynamic Frosted Glass Authentication Card */}
         <div className="lg:col-span-6">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-100 overflow-hidden">
+          <div className="bg-white/82 backdrop-blur-2xl text-slate-900 rounded-3xl shadow-[0_28px_70px_-16px_rgba(2,6,23,0.68),inset_0_1px_0_rgba(255,255,255,0.92)] border border-white/75 overflow-hidden">
             {/* Role / Auth Navigation Tabs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 bg-slate-100 p-1 border-b border-slate-200 text-xs font-semibold text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 bg-slate-900/5 backdrop-blur-md p-1.5 border-b border-white/60 text-xs font-semibold text-center gap-1">
               <button
                 id="tab-teacher-login"
                 type="button"
@@ -306,10 +307,10 @@ export const LoginView: React.FC = () => {
                   setTab('teacher_login');
                   clearAllErrors();
                 }}
-                className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'teacher_login'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white/90 text-indigo-700 shadow-sm border border-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/40'
                 }`}
               >
                 <UserCheck className="w-3.5 h-3.5" />
@@ -323,10 +324,10 @@ export const LoginView: React.FC = () => {
                   setTab('student_login');
                   clearAllErrors();
                 }}
-                className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'student_login'
-                    ? 'bg-white text-emerald-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white/90 text-emerald-700 shadow-sm border border-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/40'
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
@@ -340,10 +341,10 @@ export const LoginView: React.FC = () => {
                   setTab('teacher_signup');
                   clearAllErrors();
                 }}
-                className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'teacher_signup'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white/90 text-indigo-700 shadow-sm border border-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/40'
                 }`}
               >
                 <Users className="w-3.5 h-3.5" />
@@ -366,10 +367,10 @@ export const LoginView: React.FC = () => {
                   setTab('student_signup');
                   clearAllErrors();
                 }}
-                className={`py-2.5 px-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`py-2.5 px-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   tab === 'student_signup'
-                    ? 'bg-white text-emerald-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white/90 text-emerald-700 shadow-sm border border-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/40'
                 }`}
               >
                 <BookCheck className="w-3.5 h-3.5" />
@@ -379,7 +380,7 @@ export const LoginView: React.FC = () => {
 
             <div className="p-6 sm:p-8">
               {displayError && (
-                <div id="auth-error-banner" className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
+                <div id="auth-error-banner" className="mb-5 p-3 rounded-xl bg-red-50/85 backdrop-blur-sm border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
                   <AlertCircle className="w-5 h-5 shrink-0 text-red-600 mt-0.5" />
                   <span>{displayError}</span>
                 </div>
@@ -535,7 +536,7 @@ export const LoginView: React.FC = () => {
               {/* 3. TEACHER SIGN UP (PASSCODE PROTECTED GATE) */}
               {tab === 'teacher_signup' && !isPasscodeUnlocked && (
                 <div id="faculty-passcode-gate" className="space-y-4 py-2">
-                  <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-indigo-50/90 via-slate-50 to-indigo-50/50 border border-indigo-200/80 shadow-xs">
+                  <div className="p-5 sm:p-6 rounded-2xl bg-indigo-50/65 backdrop-blur-md border border-white/80 shadow-sm">
                     <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/25 mx-auto mb-3.5">
                       <KeyRound className="w-6 h-6" />
                     </div>
@@ -1134,24 +1135,24 @@ export const LoginView: React.FC = () => {
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 w-full max-w-7xl mx-auto px-6 py-6 text-center text-xs text-slate-400 space-y-2 border-t border-slate-800/60">
+      <footer className="relative z-10 w-full max-w-7xl mx-auto px-6 py-6 text-center text-xs text-slate-300 space-y-2 border-t border-white/10">
         <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-          <span className="text-slate-300">
-            Build by <strong className="text-indigo-400 font-bold">"Alok"</strong>
+          <span className="text-slate-200">
+            Build by <strong className="text-indigo-300 font-bold">"Alok"</strong>
           </span>
-          <span className="text-slate-600 hidden sm:inline">•</span>
-          <span className="text-slate-400">
+          <span className="text-slate-500 hidden sm:inline">•</span>
+          <span className="text-slate-300">
             "For More Details" -{' '}
             <a
               href="mailto:alokkumar02012@gmail.com"
-              className="text-emerald-400 hover:text-emerald-300 font-mono underline underline-offset-2 transition-colors font-medium"
+              className="text-emerald-300 hover:text-emerald-200 font-mono underline underline-offset-2 transition-colors font-medium"
             >
               "alokkumar02012@gmail.com"
             </a>
           </span>
         </div>
-        <p className="text-[11px] text-slate-500">
-          Academiq Education Platform • Secure Multi-Role Architecture
+        <p className="text-[11px] text-slate-400">
+          Academiq Education Platform • API-Free Glassmorphic Architecture
         </p>
       </footer>
     </div>

@@ -13,6 +13,7 @@ import { SupportChatWidget } from './components/Common/SupportChatWidget';
 import { LeaveAndPtmPanel } from './components/Common/LeaveAndPtmPanel';
 import { ParentReportHub } from './components/Common/ParentReportHub';
 import { PlatformAdminConsole } from './components/Admin/PlatformAdminConsole';
+import { StudentCommunityHub } from './components/Common/StudentCommunityHub';
 import { isViewAllowedForRole, isSuperAdminUser } from './utils/rbac';
 
 // Teacher Views
@@ -94,20 +95,27 @@ const AppContent: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-between p-6 text-white selection:bg-indigo-500 selection:text-white">
+      <div className="min-h-screen glass-ambient-dark relative overflow-hidden flex flex-col items-center justify-between p-6 text-white selection:bg-indigo-500 selection:text-white">
+        {/* Ambient Glowing Orbs */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="glass-orb absolute -top-28 -left-24 w-96 h-96 rounded-full bg-rose-400/25 blur-3xl" />
+          <div className="glass-orb-delayed absolute top-1/3 -right-28 w-96 h-96 rounded-full bg-emerald-400/22 blur-3xl" />
+          <div className="glass-orb absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-amber-300/18 blur-3xl" />
+        </div>
+
         <div className="w-full" />
 
-        {/* Center: Logo & User Requested Identity Banner */}
-        <div className="flex flex-col items-center text-center max-w-md mx-auto space-y-5 animate-in fade-in zoom-in-95 duration-300">
+        {/* Center: Frosted Obsidian Glass Splash Card */}
+        <div className="relative z-10 glass-dark-card rounded-3xl px-8 py-9 flex flex-col items-center text-center max-w-md w-full mx-auto space-y-5 animate-in fade-in zoom-in-95 duration-300">
           <div className="relative">
             <img
               src="/logo.png"
               alt="Academiq Logo"
               referrerPolicy="no-referrer"
-              className="w-20 h-20 rounded-2xl object-cover shadow-2xl shadow-indigo-500/40 ring-4 ring-white/10 bg-white animate-pulse"
+              className="w-20 h-20 rounded-2xl object-cover shadow-2xl shadow-indigo-500/40 ring-2 ring-white/30 bg-white/95 p-0.5"
             />
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-slate-900 border-2 border-indigo-400 flex items-center justify-center">
-              <div className="w-2.5 h-2.5 bg-emerald-400 rounded-full animate-ping" />
+            <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-slate-900/90 border-2 border-indigo-300 flex items-center justify-center">
+              <div className="w-2.5 h-2.5 bg-emerald-400 rounded-full animate-pulse" />
             </div>
           </div>
 
@@ -115,27 +123,27 @@ const AppContent: React.FC = () => {
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               Academiq
             </h1>
-            <p className="text-xs font-medium text-slate-400">
-              Academic & Online Mock Test Excellence Suite
+            <p className="text-xs font-medium text-slate-300">
+              Academic &amp; Online Mock Test Excellence Suite
             </p>
           </div>
 
           <div className="w-full max-w-xs py-1">
-            <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-indigo-500 via-emerald-400 to-indigo-500 rounded-full animate-pulse w-3/4 mx-auto" />
+            <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full bg-gradient-to-r from-indigo-300 via-amber-200 to-emerald-300 rounded-full animate-pulse w-3/4 mx-auto" />
             </div>
           </div>
 
           {/* User Requested Requirement: Build by "Alok" & "For More Details" - "alokkumar02012@gmail.com" */}
-          <div className="pt-4 border-t border-slate-800/80 w-full space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-800/90 border border-slate-700 text-xs font-medium text-slate-200">
-              <span>Build by <strong className="text-indigo-400 font-bold">"Alok"</strong></span>
+          <div className="pt-4 border-t border-white/15 w-full space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-slate-100 backdrop-blur-md">
+              <span>Build by <strong className="text-indigo-300 font-bold">"Alok"</strong></span>
             </div>
-            <div className="text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-center gap-1.5">
-              <span className="text-slate-400">"For More Details" -</span>
+            <div className="text-xs text-slate-300 flex flex-col sm:flex-row items-center justify-center gap-1.5">
+              <span className="text-slate-300">"For More Details" -</span>
               <a
                 href="mailto:alokkumar02012@gmail.com"
-                className="text-emerald-400 hover:text-emerald-300 font-mono font-medium underline underline-offset-2 transition-colors"
+                className="text-emerald-300 hover:text-emerald-200 font-mono font-medium underline underline-offset-2 transition-colors"
               >
                 "alokkumar02012@gmail.com"
               </a>
@@ -143,7 +151,7 @@ const AppContent: React.FC = () => {
           </div>
         </div>
 
-        <div className="text-[11px] text-slate-600 font-medium pb-2">
+        <div className="relative z-10 text-[11px] text-slate-400 font-medium pb-2">
           Academiq Workspace • Offline Capable Architecture
         </div>
       </div>
@@ -172,7 +180,14 @@ const AppContent: React.FC = () => {
     user.role?.toLowerCase() === 'student';
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col antialiased text-slate-900 font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="academiq-glass-shell min-h-screen relative flex flex-col antialiased text-slate-900 selection:bg-indigo-500 selection:text-white">
+      {/* Atmospheric Fixed Glassmorphism Backdrop & Glowing Orbs */}
+      <div className="fixed inset-0 -z-10 glass-ambient-canvas pointer-events-none overflow-hidden">
+        <div className="glass-orb absolute -top-32 -left-24 w-[440px] h-[440px] rounded-full bg-rose-300/24 blur-3xl" />
+        <div className="glass-orb-delayed absolute top-1/4 -right-28 w-[420px] h-[420px] rounded-full bg-amber-200/25 blur-3xl" />
+        <div className="glass-orb absolute -bottom-32 left-1/3 w-[460px] h-[460px] rounded-full bg-emerald-300/20 blur-3xl" />
+      </div>
+
       {/* Optional Forced Password Change Modal */}
       {mustChangePassword && (
         <ForcePasswordChangeModal onClose={() => setMustChangePassword(false)} />
@@ -216,6 +231,7 @@ const AppContent: React.FC = () => {
               {currentView === 'doubts' && (
                 <TeacherDoubts initialDetailDoubtId={initialDetailId} />
               )}
+              {currentView === 'community' && <StudentCommunityHub mode="teacher" />}
               {currentView === 'assignments' && (
                 <AssignmentManager initialDetailAssignmentId={initialDetailId} />
               )}
@@ -249,6 +265,7 @@ const AppContent: React.FC = () => {
               {currentView === 'doubts' && (
                 <StudentDoubts initialDetailDoubtId={initialDetailId} />
               )}
+              {currentView === 'community' && <StudentCommunityHub mode="student" />}
               {currentView === 'assignments' && (
                 <StudentAssignments initialDetailAssignmentId={initialDetailId} />
               )}

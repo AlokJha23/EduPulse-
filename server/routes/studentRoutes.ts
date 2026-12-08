@@ -6,7 +6,7 @@ import {
   requireAcademyFeature,
   AuthenticatedRequest,
 } from '../auth';
-import { AssignmentSubmission, TestResult, LeaveRequest } from '../../src/types';
+import { AssignmentSubmission, TestResult, LeaveRequest, CommunityPost, CommunityReply } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
 export const studentRouter = Router();
@@ -967,6 +967,10 @@ studentRouter.get('/school-profile', (req: AuthenticatedRequest, res: Response) 
       academy_logo: branding.academyLogo,
       principal_name: sp?.principal_name || '',
       vice_principal_name: sp?.vice_principal_name || '',
+      branding_accent_color: sp?.branding_accent_color || '',
+      principal_signature_png: sp?.principal_signature_png || '',
+      official_stamp_png: sp?.official_stamp_png || '',
+      watermark_text: sp?.watermark_text || '',
       visible_extras: visibleExtras,
     },
   });
@@ -1023,6 +1027,10 @@ studentRouter.get(
         principal_name: sp?.principal_name || '',
         contact_phone: sp?.contact_phone || '',
         address: [sp?.address, sp?.city_state].filter(Boolean).join(', '),
+        branding_accent_color: sp?.branding_accent_color || '',
+        principal_signature_png: sp?.principal_signature_png || '',
+        official_stamp_png: sp?.official_stamp_png || '',
+        watermark_text: sp?.watermark_text || '',
       },
       admit_configs: admitConfigs,
     });
@@ -1201,6 +1209,9 @@ studentRouter.get(
       latestRank = idx >= 0 ? idx + 1 : testResults[0].rank || 1;
     }
 
+    const ownerTeacher = db.teachers.find((t) => academyTeachers.has(t.id) && t.school_profile);
+    const sp = ownerTeacher?.school_profile;
+
     res.json({
       student_name: student.name,
       student_id: student.student_id,
@@ -1211,6 +1222,11 @@ studentRouter.get(
       parent_phone: student.parent_phone || '',
       school_name: branding.academyName,
       school_logo: branding.academyLogo,
+      principal_name: sp?.principal_name || '',
+      branding_accent_color: sp?.branding_accent_color || '',
+      principal_signature_png: sp?.principal_signature_png || '',
+      official_stamp_png: sp?.official_stamp_png || '',
+      watermark_text: sp?.watermark_text || '',
       attendance_percentage: attendancePercentage,
       weekly_present: weeklyPresent,
       weekly_total: weeklyAtt.length,
@@ -1409,5 +1425,296 @@ studentRouter.get(
     });
   }
 );
+
+function getStudentSchoolMeta(student: any) {
+  const db = getDB();
+  const directTeacher = db.teachers.find(
+    (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+  );
+  const academyId = directTeacher?.academy_id || student.teacher_id;
+  const academyName = directTeacher?.academy_name || directTeacher?.institution || student.academy_name || 'Academiq Campus';
+  const teacherIds = getStudentAcademyTeacherIds(student.teacher_id);
+
+  const defaultClasses = Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`);
+  const dynamicClasses = new Set<string>(['General', ...defaultClasses]);
+  if (student.class_name) dynamicClasses.add(student.class_name);
+  db.classes
+    .filter((c) => teacherIds.has(c.teacher_id))
+    .forEach((c) => c.name && dynamicClasses.add(c.name));
+  db.students
+    .filter((s) => teacherIds.has(s.teacher_id))
+    .forEach((s) => s.class_name && dynamicClasses.add(s.class_name));
+  (db.community_posts || [])
+    .filter((p) => p.academy_id === academyId)
+    .forEach((p) => p.class_name && dynamicClasses.add(p.class_name));
+
+  return {
+    academyId,
+    academyName,
+    classes: Array.from(dynamicClasses),
+  };
+}
+
+// 13. PW-Style Peer Student Community Hub (Students)
+studentRouter.get('/community', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const classFilter = cleanParam(req.query.class_name);
+  const categoryFilter = cleanParam(req.query.category);
+  const search = cleanParam(req.query.search)?.toLowerCase();
+
+  let posts = (db.community_posts || []).filter((p) => p.academy_id === meta.academyId);
+
+  if (classFilter && classFilter !== 'all') {
+    posts = posts.filter((p) => normalizeStr(p.class_name) === normalizeStr(classFilter));
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    posts = posts.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    posts = posts.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.content || '').toLowerCase().includes(search) ||
+        (p.author_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  posts = [...posts].sort((a, b) => {
+    if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) {
+      return a.is_pinned ? -1 : 1;
+    }
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  res.json({
+    academy_id: meta.academyId,
+    academy_name: meta.academyName,
+    default_class: student.class_name || 'General',
+    classes: meta.classes,
+    posts,
+  });
+});
+
+studentRouter.post('/community', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+
+  if (!title && !content && attachments.length === 0 && !body.poll) {
+    res.status(400).json({ error: 'Please write a message, attach a file, or add a poll.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const now = new Date().toISOString();
+
+  let sanitizedPoll = null;
+  if (body.poll && typeof body.poll.question === 'string' && Array.isArray(body.poll.options)) {
+    const cleanOpts = body.poll.options
+      .map((o: any, idx: number) => ({
+        id: typeof o?.id === 'string' && o.id ? o.id : `opt-${Date.now()}-${idx}`,
+        text: String(o?.text || '').trim(),
+        votes: [],
+      }))
+      .filter((o: any) => o.text.length > 0)
+      .slice(0, 6);
+    if (body.poll.question.trim() && cleanOpts.length >= 2) {
+      sanitizedPoll = {
+        question: body.poll.question.trim(),
+        options: cleanOpts,
+      };
+    }
+  }
+
+  const newPost: CommunityPost = {
+    id: `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    academy_id: meta.academyId,
+    academy_name: meta.academyName,
+    class_name: typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : student.class_name || 'General',
+    author_id: student.id,
+    author_user_id: req.user?.userId || student.user_id || student.id,
+    author_name: student.name || 'Student',
+    author_role: 'STUDENT',
+    author_photo: student.profile_photo || '',
+    author_class: student.class_name || '',
+    category: body.category || 'notes_share',
+    title: title || 'Peer Study Share',
+    content,
+    attachments,
+    poll: sanitizedPoll,
+    is_pinned: false,
+    is_locked: false,
+    is_solved: false,
+    helpful_by: [],
+    replies: [],
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (!Array.isArray(db.community_posts)) db.community_posts = [];
+  db.community_posts.unshift(newPost);
+  saveDB();
+
+  res.status(201).json(newPost);
+});
+
+studentRouter.post('/community/:postId/reply', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  if (post.is_locked) {
+    res.status(403).json({ error: 'This thread has been locked by a teacher or admin.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+  if (!content && attachments.length === 0) {
+    res.status(400).json({ error: 'Reply content or file attachment is required.' });
+    return;
+  }
+
+  const reply: CommunityReply = {
+    id: `cmr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    post_id: post.id,
+    author_id: student.id,
+    author_user_id: req.user?.userId || student.user_id || student.id,
+    author_name: student.name || 'Student',
+    author_role: 'STUDENT',
+    author_photo: student.profile_photo || '',
+    author_class: student.class_name || '',
+    content,
+    attachments,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!Array.isArray(post.replies)) post.replies = [];
+  post.replies.push(reply);
+  post.updated_at = reply.created_at;
+  saveDB();
+
+  res.status(201).json(reply);
+});
+
+studentRouter.post('/community/:postId/helpful', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const actorId = req.user?.userId || student.id;
+  if (!Array.isArray(post.helpful_by)) post.helpful_by = [];
+  const idx = post.helpful_by.indexOf(actorId);
+  let hasMarked = false;
+  if (idx >= 0) {
+    post.helpful_by.splice(idx, 1);
+  } else {
+    post.helpful_by.push(actorId);
+    hasMarked = true;
+  }
+  saveDB();
+
+  res.json({ helpful_by: post.helpful_by, count: post.helpful_by.length, hasMarked });
+});
+
+studentRouter.post('/community/:postId/vote', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+  );
+  if (!post || !post.poll) {
+    res.status(404).json({ error: 'Poll not found.' });
+    return;
+  }
+
+  const optionId = String(req.body?.optionId || '');
+  const voterId = req.user?.userId || student.id;
+  const targetOption = post.poll.options.find((o) => o.id === optionId);
+  if (!targetOption) {
+    res.status(400).json({ error: 'Invalid poll option.' });
+    return;
+  }
+
+  post.poll.options.forEach((o) => {
+    o.votes = (o.votes || []).filter((id) => id !== voterId);
+  });
+  targetOption.votes.push(voterId);
+  saveDB();
+
+  res.json({ poll: post.poll });
+});
+
+studentRouter.delete('/community/:postId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const idx = (db.community_posts || []).findIndex(
+    (p) =>
+      p.id === req.params.postId &&
+      p.academy_id === meta.academyId &&
+      (p.author_user_id === req.user?.userId || p.author_id === student.id)
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Post not found or you can only delete your own post.' });
+    return;
+  }
+
+  db.community_posts.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
 
 

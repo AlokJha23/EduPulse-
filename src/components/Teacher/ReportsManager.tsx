@@ -55,6 +55,11 @@ export const ReportsManager: React.FC = () => {
       teacherName: teacher?.name || 'Educator',
       institution: teacher?.academy_name || teacher?.institution || 'Academic Institute',
       institutionLogo: teacher?.academy_logo,
+      accentColor: teacher?.school_profile?.branding_accent_color,
+      principalName: teacher?.school_profile?.principal_name,
+      principalSignaturePng: teacher?.school_profile?.principal_signature_png,
+      officialStampPng: teacher?.school_profile?.official_stamp_png,
+      watermarkText: teacher?.school_profile?.watermark_text,
     });
   };
 

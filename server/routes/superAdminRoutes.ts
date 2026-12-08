@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { Router, Response } from 'express';
-import { getDB, saveDB } from '../db';
+import { getDB, saveDB, replaceDB, hydrateSchema } from '../db';
 import {
   authenticateToken,
   requireSuperAdmin,
@@ -10,6 +10,7 @@ import {
   hashPassword,
 } from '../auth';
 import { normalizeFeatureKeys, SCHOOL_FEATURES_CATALOG } from '../../src/utils/featureFlags';
+import { computePlatformHealthRadar } from '../../src/utils/healthRadarEngine';
 
 const TEMP_PASS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const TEMP_PASS_LOWER = 'abcdefghjkmnpqrstuvwxyz';
@@ -1032,4 +1033,370 @@ superAdminRouter.get('/schools/:academyId/preview', (req: AuthenticatedRequest, 
     ptm_schedules: ptmSchedules.slice(0, 30),
   });
 });
+
+// 11. Per-School Custom Branding, Stamp & Signature Studio
+superAdminRouter.put('/schools/:academyId/branding', (req: AuthenticatedRequest, res: Response) => {
+  const { academyId } = req.params;
+  const body = req.body || {};
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const group = schoolMap.get(academyId);
+
+  if (!group) {
+    res.status(404).json({ error: 'Registered school not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const currentProfile = group.school_profile || {};
+  const accentColor =
+    typeof body.branding_accent_color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(body.branding_accent_color.trim())
+      ? body.branding_accent_color.trim()
+      : currentProfile.branding_accent_color || '#59213e';
+
+  const updatedProfile = {
+    ...currentProfile,
+    academy_id: academyId,
+    academy_name: group.academy_name,
+    academy_code: group.academy_code,
+    academy_logo: group.academy_logo,
+    principal_name:
+      body.principal_name !== undefined ? String(body.principal_name).trim() : currentProfile.principal_name || '',
+    branding_accent_color: accentColor,
+    principal_signature_png:
+      body.principal_signature_png !== undefined
+        ? String(body.principal_signature_png)
+        : currentProfile.principal_signature_png || '',
+    official_stamp_png:
+      body.official_stamp_png !== undefined
+        ? String(body.official_stamp_png)
+        : currentProfile.official_stamp_png || '',
+    watermark_text:
+      body.watermark_text !== undefined ? String(body.watermark_text).trim().slice(0, 36) : currentProfile.watermark_text || '',
+    stamp_label:
+      body.stamp_label !== undefined ? String(body.stamp_label).trim().slice(0, 28) : currentProfile.stamp_label || 'OFFICIAL SEAL',
+    updated_at: now,
+  };
+
+  db.teachers.forEach((t) => {
+    if ((t.academy_id || t.id) === academyId) {
+      t.school_profile = updatedProfile;
+    }
+  });
+
+  saveDB();
+  res.json({
+    success: true,
+    academy_id: academyId,
+    school_profile: updatedProfile,
+    message: `Custom branding, stamp & principal signature saved for ${group.academy_name}.`,
+  });
+});
+
+// 12. School Health Score & Inactive Alert Radar
+superAdminRouter.get('/health-radar', (_req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const report = computePlatformHealthRadar(db);
+  res.json(report);
+});
+
+// 13. Encrypted Vault Export Snapshot & Restore (.academiq support)
+superAdminRouter.get('/vault/export', (_req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  res.json({
+    schema_version: 1,
+    exported_at: new Date().toISOString(),
+    source: 'server',
+    db,
+  });
+});
+
+superAdminRouter.post('/vault/restore', (req: AuthenticatedRequest, res: Response) => {
+  const { db: incomingDb, mode } = req.body || {};
+  if (!incomingDb || typeof incomingDb !== 'object') {
+    res.status(400).json({ error: 'Invalid vault snapshot payload: missing db object.' });
+    return;
+  }
+
+  const restoreMode = mode === 'merge' ? 'merge' : 'replace';
+  const normalizedIncoming = hydrateSchema(incomingDb);
+  const currentDb = getDB();
+
+  if (restoreMode === 'replace') {
+    // Ensure current super-admin account remains valid if not already in restored users
+    const reqUserEmail = req.user?.email;
+    if (reqUserEmail && !normalizedIncoming.users.some((u) => u.email?.toLowerCase() === reqUserEmail.toLowerCase())) {
+      const existingAdminUser = currentDb.users.find((u) => u.email?.toLowerCase() === reqUserEmail.toLowerCase());
+      if (existingAdminUser) normalizedIncoming.users.unshift(existingAdminUser);
+      const existingAdminTeacher = currentDb.teachers.find((t) => t.email?.toLowerCase() === reqUserEmail.toLowerCase());
+      if (existingAdminTeacher) normalizedIncoming.teachers.unshift(existingAdminTeacher);
+    }
+    const next = replaceDB(normalizedIncoming);
+    res.json({
+      success: true,
+      mode: 'replace',
+      summary: {
+        users: next.users.length,
+        teachers: next.teachers.length,
+        students: next.students.length,
+        tests: next.tests.length,
+        marks: next.marks.length,
+        attendance: next.attendance.length,
+      },
+      message: 'Full platform snapshot restored cleanly.',
+    });
+    return;
+  }
+
+  // Smart Merge mode: append missing records by id
+  const mergeArray = <T extends { id?: string }>(target: T[], incoming: T[]) => {
+    const seen = new Set(target.map((x) => x?.id).filter(Boolean));
+    for (const item of incoming) {
+      if (item && (!item.id || !seen.has(item.id))) {
+        target.push(item);
+        if (item.id) seen.add(item.id);
+      }
+    }
+  };
+
+  mergeArray(currentDb.users, normalizedIncoming.users);
+  mergeArray(currentDb.teachers, normalizedIncoming.teachers);
+  mergeArray(currentDb.students, normalizedIncoming.students);
+  mergeArray(currentDb.classes, normalizedIncoming.classes);
+  mergeArray(currentDb.materials, normalizedIncoming.materials);
+  mergeArray(currentDb.assignments, normalizedIncoming.assignments);
+  mergeArray(currentDb.assignment_submissions, normalizedIncoming.assignment_submissions);
+  mergeArray(currentDb.tests, normalizedIncoming.tests);
+  mergeArray(currentDb.test_questions, normalizedIncoming.test_questions);
+  mergeArray(currentDb.test_results, normalizedIncoming.test_results);
+  mergeArray(currentDb.marks, normalizedIncoming.marks);
+  mergeArray(currentDb.announcements, normalizedIncoming.announcements);
+  mergeArray(currentDb.notifications, normalizedIncoming.notifications);
+  mergeArray(currentDb.faculty_memos, normalizedIncoming.faculty_memos);
+  mergeArray(currentDb.doubts, normalizedIncoming.doubts);
+  mergeArray(currentDb.bookmarks, normalizedIncoming.bookmarks);
+  mergeArray(currentDb.chat_contacts, normalizedIncoming.chat_contacts);
+  mergeArray(currentDb.chat_sessions, normalizedIncoming.chat_sessions);
+  mergeArray(currentDb.question_bank, normalizedIncoming.question_bank);
+  mergeArray(currentDb.leave_requests, normalizedIncoming.leave_requests);
+  mergeArray(currentDb.ptm_schedules, normalizedIncoming.ptm_schedules);
+  mergeArray(currentDb.admit_card_configs, normalizedIncoming.admit_card_configs);
+  mergeArray(currentDb.community_posts, normalizedIncoming.community_posts);
+
+  currentDb.academy_features = {
+    ...(currentDb.academy_features || {}),
+    ...(normalizedIncoming.academy_features || {}),
+  };
+  currentDb.suspended_academies = Array.from(
+    new Set([...(currentDb.suspended_academies || []), ...(normalizedIncoming.suspended_academies || [])])
+  );
+
+  saveDB();
+  res.json({
+    success: true,
+    mode: 'merge',
+    summary: {
+      users: currentDb.users.length,
+      teachers: currentDb.teachers.length,
+      students: currentDb.students.length,
+      tests: currentDb.tests.length,
+      marks: currentDb.marks.length,
+      attendance: currentDb.attendance.length,
+    },
+    message: 'Vault data merged into active platform database.',
+  });
+});
+
+// 14. Super Admin Cross-School Peer Community Monitor & Moderation
+superAdminRouter.get('/communities', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const academyIdFilter = typeof req.query.academy_id === 'string' ? req.query.academy_id.trim() : '';
+  const classFilter = typeof req.query.class_name === 'string' ? req.query.class_name.trim() : '';
+  const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+  const allPosts = Array.isArray(db.community_posts) ? db.community_posts : [];
+
+  const schoolsSummary = Array.from(schoolMap.values()).map((s) => ({
+    academy_id: s.academy_id,
+    academy_name: s.academy_name,
+    academy_code: s.academy_code,
+    post_count: allPosts.filter((p) => p.academy_id === s.academy_id).length,
+  }));
+
+  const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+  db.classes.forEach((c) => c.name && classSet.add(c.name));
+  allPosts.forEach((p) => p.class_name && classSet.add(p.class_name));
+
+  let posts = [...allPosts];
+  if (academyIdFilter && academyIdFilter !== 'all') {
+    posts = posts.filter((p) => p.academy_id === academyIdFilter);
+  }
+  if (classFilter && classFilter !== 'all') {
+    posts = posts.filter((p) => (p.class_name || '').trim().toLowerCase() === classFilter.toLowerCase());
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    posts = posts.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    posts = posts.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.content || '').toLowerCase().includes(search) ||
+        (p.author_name || '').toLowerCase().includes(search) ||
+        (p.academy_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  posts.sort((a, b) => {
+    if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) {
+      return a.is_pinned ? -1 : 1;
+    }
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  res.json({
+    schools: schoolsSummary,
+    classes: Array.from(classSet),
+    posts,
+  });
+});
+
+superAdminRouter.post('/communities', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const body = req.body || {};
+  const academyId = String(body.academy_id || '').trim();
+  const schoolMap = buildSchoolMap();
+  const school = schoolMap.get(academyId);
+
+  if (!academyId || !school) {
+    res.status(400).json({ error: 'Please select a registered school to post in.' });
+    return;
+  }
+
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+  if (!title && !content && attachments.length === 0) {
+    res.status(400).json({ error: 'Post message or attachment is required.' });
+    return;
+  }
+
+  const adminUser = db.users.find((u) => u.id === req.user?.userId);
+  const now = new Date().toISOString();
+  const newPost = {
+    id: `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    academy_id: school.academy_id,
+    academy_name: school.academy_name,
+    class_name: typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : 'General',
+    author_id: req.user?.userId || 'super-admin',
+    author_user_id: req.user?.userId || 'super-admin',
+    author_name: adminUser?.name || 'Platform Admin',
+    author_role: 'ADMIN' as const,
+    author_subject: 'Platform Owner',
+    category: body.category || 'school_talk',
+    title: title || 'Platform Notice',
+    content,
+    attachments,
+    poll: null,
+    is_pinned: Boolean(body.is_pinned),
+    is_locked: false,
+    is_solved: false,
+    helpful_by: [],
+    replies: [],
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (!Array.isArray(db.community_posts)) db.community_posts = [];
+  db.community_posts.unshift(newPost);
+  saveDB();
+
+  res.status(201).json(newPost);
+});
+
+superAdminRouter.post('/communities/:postId/reply', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const post = (db.community_posts || []).find((p) => p.id === req.params.postId);
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+  if (!content && attachments.length === 0) {
+    res.status(400).json({ error: 'Reply content is required.' });
+    return;
+  }
+
+  const adminUser = db.users.find((u) => u.id === req.user?.userId);
+  const reply = {
+    id: `cmr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    post_id: post.id,
+    author_id: req.user?.userId || 'super-admin',
+    author_user_id: req.user?.userId || 'super-admin',
+    author_name: adminUser?.name || 'Platform Admin',
+    author_role: 'ADMIN' as const,
+    author_subject: 'Platform Owner',
+    content,
+    attachments,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!Array.isArray(post.replies)) post.replies = [];
+  post.replies.push(reply);
+  post.updated_at = reply.created_at;
+  saveDB();
+
+  res.status(201).json(reply);
+});
+
+superAdminRouter.patch('/communities/:postId/moderate', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const post = (db.community_posts || []).find((p) => p.id === req.params.postId);
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const { is_pinned, is_locked, is_solved } = req.body || {};
+  if (typeof is_pinned === 'boolean') post.is_pinned = is_pinned;
+  if (typeof is_locked === 'boolean') post.is_locked = is_locked;
+  if (typeof is_solved === 'boolean') post.is_solved = is_solved;
+  post.updated_at = new Date().toISOString();
+  saveDB();
+
+  res.json(post);
+});
+
+superAdminRouter.delete('/communities/:postId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const idx = (db.community_posts || []).findIndex((p) => p.id === req.params.postId);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  db.community_posts.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
+superAdminRouter.delete('/communities/:postId/replies/:replyId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const post = (db.community_posts || []).find((p) => p.id === req.params.postId);
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  post.replies = (post.replies || []).filter((r) => r.id !== req.params.replyId);
+  saveDB();
+  res.json({ success: true });
+});
+
+
 

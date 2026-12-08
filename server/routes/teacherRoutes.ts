@@ -29,6 +29,8 @@ import {
   LeaveRequest,
   PtmSchedule,
   AdmitCardConfig,
+  CommunityPost,
+  CommunityReply,
 } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
@@ -2399,6 +2401,11 @@ teacherRouter.get('/school-profile', (req: AuthenticatedRequest, res: Response) 
     student_visible_fields: Array.isArray(existing?.student_visible_fields)
       ? existing.student_visible_fields
       : ['board', 'timings'],
+    branding_accent_color: existing?.branding_accent_color || '',
+    principal_signature_png: existing?.principal_signature_png || '',
+    official_stamp_png: existing?.official_stamp_png || '',
+    watermark_text: existing?.watermark_text || '',
+    stamp_label: existing?.stamp_label || '',
     updated_at: existing?.updated_at || new Date().toISOString(),
   };
 
@@ -2478,6 +2485,22 @@ teacherRouter.put('/school-profile', (req: AuthenticatedRequest, res: Response) 
     city_state: body.city_state !== undefined ? String(body.city_state).trim() : existing.city_state || '',
     about: body.about !== undefined ? String(body.about).trim() : existing.about || '',
     student_visible_fields: sanitizedVisibleFields,
+    branding_accent_color:
+      body.branding_accent_color !== undefined
+        ? String(body.branding_accent_color).trim()
+        : existing.branding_accent_color || '',
+    principal_signature_png:
+      body.principal_signature_png !== undefined
+        ? String(body.principal_signature_png)
+        : existing.principal_signature_png || '',
+    official_stamp_png:
+      body.official_stamp_png !== undefined
+        ? String(body.official_stamp_png)
+        : existing.official_stamp_png || '',
+    watermark_text:
+      body.watermark_text !== undefined ? String(body.watermark_text).trim() : existing.watermark_text || '',
+    stamp_label:
+      body.stamp_label !== undefined ? String(body.stamp_label).trim() : existing.stamp_label || '',
     updated_at: new Date().toISOString(),
   };
 
@@ -3254,12 +3277,18 @@ teacherRouter.get(
     );
 
     const reports = students.map((s) => buildStudentWeeklySummary(s, ws));
+    const sp = teacher.school_profile;
     res.json({
       reports,
       school: {
         academy_name: ws.academyName,
         academy_logo: ws.academyLogo,
         academy_code: ws.academyCode,
+        principal_name: sp?.principal_name || '',
+        branding_accent_color: sp?.branding_accent_color || '',
+        principal_signature_png: sp?.principal_signature_png || '',
+        official_stamp_png: sp?.official_stamp_png || '',
+        watermark_text: sp?.watermark_text || '',
       },
     });
   }
@@ -3437,5 +3466,304 @@ teacherRouter.get(
     });
   }
 );
+
+function getTeacherCommunityClasses(academyId: string): string[] {
+  const db = getDB();
+  const academyTeachers = new Set<string>([academyId]);
+  db.teachers
+    .filter((t) => (t.academy_id || t.id) === academyId)
+    .forEach((t) => academyTeachers.add(t.id));
+
+  const set = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+  db.classes
+    .filter((c) => academyTeachers.has(c.teacher_id))
+    .forEach((c) => c.name && set.add(c.name));
+  db.students
+    .filter((s) => academyTeachers.has(s.teacher_id))
+    .forEach((s) => s.class_name && set.add(s.class_name));
+  (db.community_posts || [])
+    .filter((p) => p.academy_id === academyId)
+    .forEach((p) => p.class_name && set.add(p.class_name));
+
+  return Array.from(set);
+}
+
+// 15. PW-Style Peer Student Community Oversight & Participation (Teachers see ALL classes in their school)
+teacherRouter.get('/community', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const classFilter = cleanParam(req.query.class_name);
+  const categoryFilter = cleanParam(req.query.category);
+  const search = cleanParam(req.query.search)?.toLowerCase();
+
+  let posts = (db.community_posts || []).filter((p) => p.academy_id === ws.academyId);
+
+  if (classFilter && classFilter !== 'all') {
+    posts = posts.filter((p) => normalizeStr(p.class_name) === normalizeStr(classFilter));
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    posts = posts.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    posts = posts.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.content || '').toLowerCase().includes(search) ||
+        (p.author_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  posts = [...posts].sort((a, b) => {
+    if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) {
+      return a.is_pinned ? -1 : 1;
+    }
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  res.json({
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    default_class: 'General',
+    classes: getTeacherCommunityClasses(ws.academyId),
+    posts,
+  });
+});
+
+teacherRouter.post('/community', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const body = req.body || {};
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+
+  if (!title && !content && attachments.length === 0 && !body.poll) {
+    res.status(400).json({ error: 'Please write a message, attach a file, or add a poll.' });
+    return;
+  }
+
+  let sanitizedPoll = null;
+  if (body.poll && typeof body.poll.question === 'string' && Array.isArray(body.poll.options)) {
+    const cleanOpts = body.poll.options
+      .map((o: any, idx: number) => ({
+        id: typeof o?.id === 'string' && o.id ? o.id : `opt-${Date.now()}-${idx}`,
+        text: String(o?.text || '').trim(),
+        votes: [],
+      }))
+      .filter((o: any) => o.text.length > 0)
+      .slice(0, 6);
+    if (body.poll.question.trim() && cleanOpts.length >= 2) {
+      sanitizedPoll = {
+        question: body.poll.question.trim(),
+        options: cleanOpts,
+      };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const newPost: CommunityPost = {
+    id: `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    class_name: typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : 'General',
+    author_id: teacher.id,
+    author_user_id: req.user?.userId || teacher.user_id || teacher.id,
+    author_name: teacher.name || 'Faculty',
+    author_role: 'TEACHER',
+    author_photo: teacher.profile_photo || '',
+    author_subject: teacher.subject || 'Faculty',
+    category: body.category || 'notes_share',
+    title: title || 'Faculty Study Note',
+    content,
+    attachments,
+    poll: sanitizedPoll,
+    is_pinned: Boolean(body.is_pinned),
+    is_locked: false,
+    is_solved: false,
+    helpful_by: [],
+    replies: [],
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (!Array.isArray(db.community_posts)) db.community_posts = [];
+  db.community_posts.unshift(newPost);
+  saveDB();
+
+  res.status(201).json(newPost);
+});
+
+teacherRouter.post('/community/:postId/reply', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+  if (!content && attachments.length === 0) {
+    res.status(400).json({ error: 'Reply content or attachment is required.' });
+    return;
+  }
+
+  const reply: CommunityReply = {
+    id: `cmr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    post_id: post.id,
+    author_id: teacher.id,
+    author_user_id: req.user?.userId || teacher.user_id || teacher.id,
+    author_name: teacher.name || 'Faculty',
+    author_role: 'TEACHER',
+    author_photo: teacher.profile_photo || '',
+    author_subject: teacher.subject || 'Faculty',
+    content,
+    attachments,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!Array.isArray(post.replies)) post.replies = [];
+  post.replies.push(reply);
+  post.updated_at = reply.created_at;
+  saveDB();
+
+  res.status(201).json(reply);
+});
+
+teacherRouter.post('/community/:postId/helpful', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const actorId = req.user?.userId || teacher.id;
+  if (!Array.isArray(post.helpful_by)) post.helpful_by = [];
+  const idx = post.helpful_by.indexOf(actorId);
+  let hasMarked = false;
+  if (idx >= 0) {
+    post.helpful_by.splice(idx, 1);
+  } else {
+    post.helpful_by.push(actorId);
+    hasMarked = true;
+  }
+  saveDB();
+
+  res.json({ helpful_by: post.helpful_by, count: post.helpful_by.length, hasMarked });
+});
+
+teacherRouter.post('/community/:postId/vote', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (!post || !post.poll) {
+    res.status(404).json({ error: 'Poll not found.' });
+    return;
+  }
+
+  const optionId = String(req.body?.optionId || '');
+  const voterId = req.user?.userId || teacher.id;
+  const targetOption = post.poll.options.find((o) => o.id === optionId);
+  if (!targetOption) {
+    res.status(400).json({ error: 'Invalid poll option.' });
+    return;
+  }
+
+  post.poll.options.forEach((o) => {
+    o.votes = (o.votes || []).filter((id) => id !== voterId);
+  });
+  targetOption.votes.push(voterId);
+  saveDB();
+
+  res.json({ poll: post.poll });
+});
+
+teacherRouter.patch('/community/:postId/moderate', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  const { is_pinned, is_locked, is_solved } = req.body || {};
+  if (typeof is_pinned === 'boolean') post.is_pinned = is_pinned;
+  if (typeof is_locked === 'boolean') post.is_locked = is_locked;
+  if (typeof is_solved === 'boolean') post.is_solved = is_solved;
+  post.updated_at = new Date().toISOString();
+  saveDB();
+
+  res.json(post);
+});
+
+teacherRouter.delete('/community/:postId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const idx = (db.community_posts || []).findIndex(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  db.community_posts.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
+teacherRouter.delete('/community/:postId/replies/:replyId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const post = (db.community_posts || []).find(
+    (p) => p.id === req.params.postId && p.academy_id === ws.academyId
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Community post not found.' });
+    return;
+  }
+
+  post.replies = (post.replies || []).filter((r) => r.id !== req.params.replyId);
+  saveDB();
+  res.json({ success: true });
+});
+
 
 

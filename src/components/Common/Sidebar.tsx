@@ -16,6 +16,7 @@ import {
   Settings,
   ShieldCheck,
   MessageSquare,
+  MessagesSquare,
   Building2,
   Landmark,
   CalendarClock,
@@ -72,6 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'attendance', label: 'Daily Attendance', icon: CalendarCheck },
     { id: 'notes', label: 'Notes & Multi-Media', icon: BookOpen },
     { id: 'doubts', label: 'Doubt Resolution', icon: MessageSquare, badge: 'Rich' },
+    { id: 'community', label: 'Student Community', icon: MessagesSquare, badge: 'Peer Hub' },
     { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
     { id: 'tests', label: 'CBT Mock Tests', icon: HelpCircle, badge: 'PW/Allen' },
     { id: 'marks', label: 'Marks & Results', icon: Award },
@@ -90,6 +92,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'notes', label: 'Study Library & Handouts', icon: BookOpen },
     { id: 'doubts', label: 'Ask Doubts (Photo/PDF)', icon: MessageSquare, badge: '24/7' },
+    { id: 'community', label: 'Student Community', icon: MessagesSquare, badge: 'Peer Hub' },
     { id: 'tests', label: 'Online CBT Tests', icon: HelpCircle, badge: 'PW/Allen' },
     { id: 'assignments', label: 'Homework & Tasks', icon: FileCheck2 },
     { id: 'attendance', label: 'My Attendance', icon: CalendarCheck },
@@ -119,19 +122,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           id="sidebar-backdrop"
           onClick={onClose}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-0 bg-slate-950/50 backdrop-blur-md z-40 lg:hidden"
         />
       )}
 
       {/* Sidebar container */}
       <aside
         id="app-sidebar"
-        className={`fixed lg:static top-0 lg:top-16 bottom-0 left-0 z-50 lg:z-20 w-72 lg:w-64 bg-slate-900 text-slate-300 border-r border-slate-800 flex flex-col justify-between transition-transform duration-200 ease-in-out shrink-0 ${
+        className={`fixed lg:static top-0 lg:top-16 bottom-0 left-0 z-50 lg:z-20 w-72 lg:w-64 glass-dark text-slate-200 border-r border-white/10 flex flex-col justify-between transition-transform duration-200 ease-in-out shrink-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         {/* Top: School Logo & Name + Mobile Close Button */}
-        <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
+        <div className="p-4 border-b border-white/10 bg-white/5 flex items-center justify-between">
           <div className="flex items-center gap-2.5 overflow-hidden">
             <img
               src={(isTeacher ? teacher?.academy_logo : student?.academy_logo) || '/logo.png'}
@@ -141,7 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   : student?.academy_name || 'School Logo'
               }
               referrerPolicy="no-referrer"
-              className="w-9 h-9 rounded-xl object-contain bg-white p-0.5 shrink-0 ring-1 ring-slate-700 shadow-xs"
+              className="w-9 h-9 rounded-xl object-contain bg-white/90 p-0.5 shrink-0 ring-1 ring-white/30 shadow-xs"
             />
             <div className="overflow-hidden">
               <span className="block text-xs font-bold text-white truncate">
@@ -149,7 +152,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? teacher?.academy_name || teacher?.institution || 'Academiq Campus'
                   : student?.academy_name || 'Academiq Campus'}
               </span>
-              <span className="block text-[11px] text-slate-400 truncate">
+              <span className="block text-[11px] text-slate-300/80 truncate">
                 {isTeacher
                   ? `Teacher: ${teacher?.teacher_id || 'teacher001'}`
                   : `${student?.class_name || 'Student'} • ID: ${student?.student_id || 'STU-001'}`}
@@ -161,7 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             id="close-sidebar-mobile-btn"
             type="button"
             onClick={onClose}
-            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
             aria-label="Close sidebar"
           >
             <X className="w-5 h-5" />
@@ -189,13 +192,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all group cursor-pointer ${
                   isActive
                     ? isAdminItem
-                      ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                      ? 'bg-emerald-500/85 text-white font-semibold shadow-lg shadow-emerald-950/40 border border-white/25 backdrop-blur-md'
                       : isTeacher
-                      ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                      : 'bg-emerald-600 text-white font-semibold shadow-sm'
+                      ? 'bg-indigo-500/85 text-white font-semibold shadow-lg shadow-indigo-950/40 border border-white/25 backdrop-blur-md'
+                      : 'bg-emerald-500/85 text-white font-semibold shadow-lg shadow-emerald-950/40 border border-white/25 backdrop-blur-md'
                     : isAdminItem
-                    ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-900/70 hover:text-white'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80 active:bg-slate-800'
+                    ? 'bg-emerald-500/10 text-emerald-200 border border-emerald-400/25 hover:bg-emerald-500/20 hover:text-white'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10 active:bg-white/15'
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -204,8 +207,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       isActive
                         ? 'text-white'
                         : isAdminItem
-                        ? 'text-emerald-400'
-                        : 'text-slate-400 group-hover:text-slate-200'
+                        ? 'text-emerald-300'
+                        : 'text-slate-400 group-hover:text-white'
                     }`}
                   />
                   <span>{item.label}</span>
@@ -215,8 +218,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     className={`text-[9px] px-2 py-0.5 rounded-full font-semibold border ${
                       isAdminItem
-                        ? 'bg-emerald-900/80 text-emerald-300 border-emerald-700'
-                        : 'bg-slate-800 text-indigo-300 border-slate-700'
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                        : 'bg-white/10 text-indigo-200 border-white/15'
                     }`}
                   >
                     {item.badge}
@@ -228,13 +231,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         {/* Bottom: Credits & Contact requested by user */}
-        <div className="p-3.5 border-t border-slate-800 bg-slate-950/80 text-[11px] text-slate-400 space-y-1">
+        <div className="p-3.5 border-t border-white/10 bg-white/5 text-[11px] text-slate-300 space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-slate-300 font-medium">Build by <strong className="text-indigo-400">"Alok"</strong></span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/50 font-mono">Offline-Ready</span>
+            <span className="text-slate-200 font-medium">Build by <strong className="text-indigo-300">"Alok"</strong></span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 font-mono">Offline-Ready</span>
           </div>
           <div className="text-[10px] text-slate-400 truncate">
-            "For More Details" - <a href="mailto:alokkumar02012@gmail.com" className="text-emerald-400 hover:underline">alokkumar02012@gmail.com</a>
+            "For More Details" - <a href="mailto:alokkumar02012@gmail.com" className="text-emerald-300 hover:underline">alokkumar02012@gmail.com</a>
           </div>
         </div>
       </aside>

@@ -22,6 +22,7 @@ import {
   LeaveRequest,
   PtmSchedule,
   AdmitCardConfig,
+  CommunityPost,
 } from '../src/types';
 import { SchoolFeatureKey } from '../src/utils/featureFlags';
 
@@ -82,6 +83,7 @@ interface DatabaseSchema {
   leave_requests: LeaveRequest[];
   ptm_schedules: PtmSchedule[];
   admit_card_configs: AdmitCardConfig[];
+  community_posts: CommunityPost[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -115,6 +117,7 @@ let db: DatabaseSchema = {
   leave_requests: [],
   ptm_schedules: [],
   admit_card_configs: [],
+  community_posts: [],
 };
 
 // Ensure data folder exists safely
@@ -173,6 +176,7 @@ function hydrateSchema(parsed: any): DatabaseSchema {
     leave_requests: Array.isArray(parsed?.leave_requests) ? parsed.leave_requests : [],
     ptm_schedules: Array.isArray(parsed?.ptm_schedules) ? parsed.ptm_schedules : [],
     admit_card_configs: Array.isArray(parsed?.admit_card_configs) ? parsed.admit_card_configs : [],
+    community_posts: Array.isArray(parsed?.community_posts) ? parsed.community_posts : [],
   };
 }
 
@@ -216,3 +220,12 @@ export function initDB() {
 export function getDB(): DatabaseSchema {
   return db;
 }
+
+export function replaceDB(nextRaw: any): DatabaseSchema {
+  db = hydrateSchema(nextRaw);
+  saveDB();
+  return db;
+}
+
+export { hydrateSchema };
+

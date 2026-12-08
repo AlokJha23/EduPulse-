@@ -506,16 +506,16 @@ export const SupportChatWidget: React.FC = () => {
       {/* Chat Window */}
       {isOpen && (
         <div
-          className={`mb-3 flex flex-col bg-white rounded-2xl shadow-2xl border border-slate-200/90 overflow-hidden transition-all duration-200 animate-in fade-in slide-in-from-bottom-4 ${
+          className={`mb-3 flex flex-col glass-modal rounded-3xl overflow-hidden transition-all duration-200 animate-in fade-in slide-in-from-bottom-4 ${
             isExpanded
               ? 'w-[calc(100vw-2rem)] sm:w-[440px] h-[min(78vh,620px)]'
               : 'w-[calc(100vw-2rem)] sm:w-[370px] h-[min(72vh,540px)]'
           }`}
         >
-          {/* Header (#22194D brand palette) */}
+          {/* Translucent Header (Velvet Plum aesthetic palette) */}
           <div
-            className="px-4 py-3 text-white flex items-center justify-between gap-2 shrink-0"
-            style={{ background: 'linear-gradient(135deg, #22194D 0%, #372a78 100%)' }}
+            className="px-4 py-3 text-white flex items-center justify-between gap-2 shrink-0 backdrop-blur-xl border-b border-white/15"
+            style={{ background: 'linear-gradient(135deg, rgba(66, 24, 48, 0.94) 0%, rgba(114, 43, 78, 0.90) 100%)' }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="relative w-9 h-9 rounded-xl bg-white p-0.5 shrink-0 shadow-sm overflow-hidden flex items-center justify-center">
@@ -528,7 +528,7 @@ export const SupportChatWidget: React.FC = () => {
                   }}
                   className="w-full h-full object-contain rounded-lg"
                 />
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-400 border-2 border-[#22194D] rounded-full" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-400 border-2 border-[#421830] rounded-full" />
               </div>
               <div className="min-w-0">
                 <h3 className="text-sm font-bold truncate leading-tight">
@@ -597,8 +597,8 @@ export const SupportChatWidget: React.FC = () => {
 
           {/* Contact Form View */}
           {activeTab === 'contact' ? (
-            <div className="flex-1 overflow-y-auto p-4 bg-slate-50/70">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 bg-white/30 backdrop-blur-sm">
+              <div className="glass-card rounded-2xl p-4 space-y-4">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">
                     {contact.submitted ? 'Your Contact Details' : 'Welcome! Tell Us About You'}
@@ -695,7 +695,7 @@ export const SupportChatWidget: React.FC = () => {
                     <button
                       type="submit"
                       disabled={contactSaving}
-                      style={{ backgroundColor: '#22194D' }}
+                      style={{ backgroundColor: '#59213e' }}
                       className="flex-1 py-2 px-3 rounded-lg text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity"
                     >
                       {contactSaving
@@ -720,7 +720,7 @@ export const SupportChatWidget: React.FC = () => {
           ) : (
             <>
               {/* Messages List */}
-              <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/70">
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-white/25 backdrop-blur-sm">
                 {messages.map((msg) => {
                   const isUserMsg = msg.role === 'user';
                   return (
@@ -729,7 +729,7 @@ export const SupportChatWidget: React.FC = () => {
                       className={`flex items-end gap-2 ${isUserMsg ? 'justify-end' : 'justify-start'}`}
                     >
                       {!isUserMsg && (
-                        <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 p-0.5 shrink-0 shadow-xs overflow-hidden flex items-center justify-center">
+                        <div className="w-7 h-7 rounded-lg bg-white/85 border border-white/80 p-0.5 shrink-0 shadow-xs overflow-hidden flex items-center justify-center">
                           <img
                             src={logoSrc}
                             alt={schoolName}
@@ -745,10 +745,10 @@ export const SupportChatWidget: React.FC = () => {
                       <div
                         className={`group relative max-w-[82%] rounded-2xl px-3.5 py-2.5 shadow-xs ${
                           isUserMsg
-                            ? 'text-white rounded-br-sm'
-                            : 'bg-white text-slate-800 border border-slate-200/80 rounded-bl-sm'
+                            ? 'text-white rounded-br-sm border border-white/20 backdrop-blur-md'
+                            : 'bg-white/75 backdrop-blur-md text-slate-800 border border-white/85 rounded-bl-sm'
                         }`}
-                        style={isUserMsg ? { backgroundColor: '#22194D' } : undefined}
+                        style={isUserMsg ? { backgroundColor: 'rgba(89, 33, 62, 0.92)' } : undefined}
                       >
                         <FormattedMessageText text={msg.text} />
 
@@ -861,8 +861,8 @@ export const SupportChatWidget: React.FC = () => {
               )}
 
               {/* Input Composer */}
-              <div className="p-2.5 bg-white border-t border-slate-200 shrink-0">
-                <div className="flex items-end gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500/25 focus-within:border-indigo-400 focus-within:bg-white transition-all">
+              <div className="p-2.5 bg-white/55 backdrop-blur-md border-t border-white/70 shrink-0">
+                <div className="flex items-end gap-2 bg-white/75 border border-white/85 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500/25 focus-within:border-indigo-400 focus-within:bg-white/95 transition-all">
                   <textarea
                     ref={inputRef}
                     rows={1}
@@ -877,7 +877,7 @@ export const SupportChatWidget: React.FC = () => {
                     disabled={!input.trim() || isSending}
                     onClick={() => handleSendMessage()}
                     aria-label="Send message"
-                    style={{ backgroundColor: '#22194D' }}
+                    style={{ backgroundColor: '#59213e' }}
                     className="p-2 rounded-lg text-white hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all shrink-0 mb-0.5"
                   >
                     <Send className="w-3.5 h-3.5" />
@@ -892,7 +892,7 @@ export const SupportChatWidget: React.FC = () => {
       {/* Welcome Pop-up Bubble + Logo Launcher */}
       <div className="flex items-center gap-2.5">
         {!isOpen && showWelcomePopup && (
-          <div className="hidden sm:flex items-center gap-2 bg-white border border-slate-200 shadow-lg rounded-2xl px-3.5 py-2 max-w-[240px] animate-in fade-in slide-in-from-right-3">
+          <div className="hidden sm:flex items-center gap-2 glass-modal rounded-2xl px-3.5 py-2 max-w-[240px] animate-in fade-in slide-in-from-right-3">
             <button
               type="button"
               onClick={openWidget}
@@ -918,8 +918,8 @@ export const SupportChatWidget: React.FC = () => {
           onClick={() => (isOpen ? setIsOpen(false) : openWidget())}
           aria-label={isOpen ? 'Close support chat' : `Open ${schoolName} assistant`}
           title={isOpen ? 'Minimize chat' : `${schoolName} Assistant`}
-          style={{ borderColor: '#22194D' }}
-          className="relative w-14 h-14 rounded-full bg-white border-[3px] shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 flex items-center justify-center p-1 group"
+          style={{ borderColor: '#722b4e' }}
+          className="relative w-14 h-14 rounded-full bg-white/90 backdrop-blur-md border-[3px] shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 flex items-center justify-center p-1 group"
         >
           <img
             src={logoSrc}

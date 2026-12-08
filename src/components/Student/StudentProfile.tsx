@@ -199,7 +199,7 @@ export const StudentProfile: React.FC = () => {
                   }
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#22194D] text-white text-xs font-bold hover:opacity-95"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Download ID Card PDF
