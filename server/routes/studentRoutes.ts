@@ -1433,29 +1433,23 @@ function getStudentSchoolMeta(student: any) {
   );
   const academyId = directTeacher?.academy_id || student.teacher_id;
   const academyName = directTeacher?.academy_name || directTeacher?.institution || student.academy_name || 'Academiq Campus';
-  const teacherIds = getStudentAcademyTeacherIds(student.teacher_id);
-
-  const defaultClasses = Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`);
-  const dynamicClasses = new Set<string>(['General', ...defaultClasses]);
-  if (student.class_name) dynamicClasses.add(student.class_name);
-  db.classes
-    .filter((c) => teacherIds.has(c.teacher_id))
-    .forEach((c) => c.name && dynamicClasses.add(c.name));
-  db.students
-    .filter((s) => teacherIds.has(s.teacher_id))
-    .forEach((s) => s.class_name && dynamicClasses.add(s.class_name));
-  (db.community_posts || [])
-    .filter((p) => p.academy_id === academyId)
-    .forEach((p) => p.class_name && dynamicClasses.add(p.class_name));
+  const detectedClass = typeof student.class_name === 'string' && student.class_name.trim()
+    ? student.class_name.trim()
+    : 'General';
 
   return {
     academyId,
     academyName,
-    classes: Array.from(dynamicClasses),
+    detectedClass,
+    classes: [detectedClass],
   };
 }
 
-// 13. PW-Style Peer Student Community Hub (Students)
+function isSameStudentClass(postClass: unknown, studentClass: string): boolean {
+  return canonicalClass(postClass) === canonicalClass(studentClass);
+}
+
+// 13. Auto-Detected Class Peer Chat & Student Community Hub (Strictly scoped to Student's Own Class)
 studentRouter.get('/community', (req: AuthenticatedRequest, res: Response) => {
   const db = getDB();
   const student = getStudentRecord(req);
@@ -1465,15 +1459,14 @@ studentRouter.get('/community', (req: AuthenticatedRequest, res: Response) => {
   }
 
   const meta = getStudentSchoolMeta(student);
-  const classFilter = cleanParam(req.query.class_name);
   const categoryFilter = cleanParam(req.query.category);
   const search = cleanParam(req.query.search)?.toLowerCase();
 
-  let posts = (db.community_posts || []).filter((p) => p.academy_id === meta.academyId);
+  // Strictly auto-scoped to student's own school AND student's own detected class
+  let posts = (db.community_posts || []).filter(
+    (p) => p.academy_id === meta.academyId && isSameStudentClass(p.class_name, meta.detectedClass)
+  );
 
-  if (classFilter && classFilter !== 'all') {
-    posts = posts.filter((p) => normalizeStr(p.class_name) === normalizeStr(classFilter));
-  }
   if (categoryFilter && categoryFilter !== 'all') {
     posts = posts.filter((p) => p.category === categoryFilter);
   }
@@ -1496,7 +1489,8 @@ studentRouter.get('/community', (req: AuthenticatedRequest, res: Response) => {
   res.json({
     academy_id: meta.academyId,
     academy_name: meta.academyName,
-    default_class: student.class_name || 'General',
+    default_class: meta.detectedClass,
+    detected_class: meta.detectedClass,
     classes: meta.classes,
     posts,
   });
@@ -1545,15 +1539,15 @@ studentRouter.post('/community', (req: AuthenticatedRequest, res: Response) => {
     id: `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     academy_id: meta.academyId,
     academy_name: meta.academyName,
-    class_name: typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : student.class_name || 'General',
+    class_name: meta.detectedClass, // Always auto-locked to student's detected class
     author_id: student.id,
     author_user_id: req.user?.userId || student.user_id || student.id,
     author_name: student.name || 'Student',
     author_role: 'STUDENT',
     author_photo: student.profile_photo || '',
-    author_class: student.class_name || '',
+    author_class: meta.detectedClass,
     category: body.category || 'notes_share',
-    title: title || 'Peer Study Share',
+    title: title || '',
     content,
     attachments,
     poll: sanitizedPoll,
@@ -1583,10 +1577,13 @@ studentRouter.post('/community/:postId/reply', (req: AuthenticatedRequest, res: 
 
   const meta = getStudentSchoolMeta(student);
   const post = (db.community_posts || []).find(
-    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+    (p) =>
+      p.id === req.params.postId &&
+      p.academy_id === meta.academyId &&
+      isSameStudentClass(p.class_name, meta.detectedClass)
   );
   if (!post) {
-    res.status(404).json({ error: 'Community post not found.' });
+    res.status(404).json({ error: 'Community post not found in your class.' });
     return;
   }
 
@@ -1611,7 +1608,7 @@ studentRouter.post('/community/:postId/reply', (req: AuthenticatedRequest, res: 
     author_name: student.name || 'Student',
     author_role: 'STUDENT',
     author_photo: student.profile_photo || '',
-    author_class: student.class_name || '',
+    author_class: meta.detectedClass,
     content,
     attachments,
     created_at: new Date().toISOString(),
@@ -1635,10 +1632,13 @@ studentRouter.post('/community/:postId/helpful', (req: AuthenticatedRequest, res
 
   const meta = getStudentSchoolMeta(student);
   const post = (db.community_posts || []).find(
-    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+    (p) =>
+      p.id === req.params.postId &&
+      p.academy_id === meta.academyId &&
+      isSameStudentClass(p.class_name, meta.detectedClass)
   );
   if (!post) {
-    res.status(404).json({ error: 'Community post not found.' });
+    res.status(404).json({ error: 'Community post not found in your class.' });
     return;
   }
 
@@ -1667,10 +1667,13 @@ studentRouter.post('/community/:postId/vote', (req: AuthenticatedRequest, res: R
 
   const meta = getStudentSchoolMeta(student);
   const post = (db.community_posts || []).find(
-    (p) => p.id === req.params.postId && p.academy_id === meta.academyId
+    (p) =>
+      p.id === req.params.postId &&
+      p.academy_id === meta.academyId &&
+      isSameStudentClass(p.class_name, meta.detectedClass)
   );
   if (!post || !post.poll) {
-    res.status(404).json({ error: 'Poll not found.' });
+    res.status(404).json({ error: 'Poll not found in your class.' });
     return;
   }
 
@@ -1704,6 +1707,7 @@ studentRouter.delete('/community/:postId', (req: AuthenticatedRequest, res: Resp
     (p) =>
       p.id === req.params.postId &&
       p.academy_id === meta.academyId &&
+      isSameStudentClass(p.class_name, meta.detectedClass) &&
       (p.author_user_id === req.user?.userId || p.author_id === student.id)
   );
   if (idx < 0) {

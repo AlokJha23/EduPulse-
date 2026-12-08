@@ -3078,6 +3078,13 @@ export const OfflineStorageEngine = {
     const me = this.getMe();
     const isTeacher = me?.user?.role === 'TEACHER';
 
+    const canonicalCls = (val?: string | null) => {
+      const s = normStr(val);
+      if (!s) return '';
+      const m = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+      return m ? `class ${parseInt(m[1], 10)}` : s;
+    };
+
     let academyId = 'acad-local';
     let academyName = 'Academiq Campus';
     let defaultClass = 'General';
@@ -3091,24 +3098,33 @@ export const OfflineStorageEngine = {
       );
       academyId = directTeacher?.academy_id || me.student.teacher_id || 'acad-local';
       academyName = directTeacher?.academy_name || directTeacher?.institution || me.student.academy_name || 'Academiq Campus';
-      defaultClass = me.student.class_name || 'General';
+      defaultClass = me.student.class_name?.trim() || 'General';
     }
-
-    const academyTeachers = new Set<string>([academyId]);
-    db.teachers
-      .filter((t) => (t.academy_id || t.id) === academyId)
-      .forEach((t) => academyTeachers.add(t.id));
-
-    const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
-    if (defaultClass) classSet.add(defaultClass);
-    db.classes.filter((c) => academyTeachers.has(c.teacher_id)).forEach((c) => c.name && classSet.add(c.name));
-    db.students.filter((s) => academyTeachers.has(s.teacher_id)).forEach((s) => s.class_name && classSet.add(s.class_name));
-    (db.community_posts || []).filter((p) => p.academy_id === academyId).forEach((p) => p.class_name && classSet.add(p.class_name));
 
     let posts = (db.community_posts || []).filter((p) => p.academy_id === academyId);
-    if (params?.class_name && params.class_name !== 'all') {
-      posts = posts.filter((p) => normStr(p.class_name) === normStr(params.class_name));
+    let classList: string[] = [];
+
+    if (!isTeacher) {
+      // Strictly auto-detected own class ONLY for students
+      classList = [defaultClass];
+      posts = posts.filter((p) => canonicalCls(p.class_name) === canonicalCls(defaultClass));
+    } else {
+      const academyTeachers = new Set<string>([academyId]);
+      db.teachers
+        .filter((t) => (t.academy_id || t.id) === academyId)
+        .forEach((t) => academyTeachers.add(t.id));
+
+      const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+      db.classes.filter((c) => academyTeachers.has(c.teacher_id)).forEach((c) => c.name && classSet.add(c.name));
+      db.students.filter((s) => academyTeachers.has(s.teacher_id)).forEach((s) => s.class_name && classSet.add(s.class_name));
+      posts.forEach((p) => p.class_name && classSet.add(p.class_name));
+      classList = Array.from(classSet);
+
+      if (params?.class_name && params.class_name !== 'all') {
+        posts = posts.filter((p) => canonicalCls(p.class_name) === canonicalCls(params.class_name));
+      }
     }
+
     if (params?.category && params.category !== 'all') {
       posts = posts.filter((p) => p.category === params.category);
     }
@@ -3131,7 +3147,8 @@ export const OfflineStorageEngine = {
       academy_id: academyId,
       academy_name: academyName,
       default_class: defaultClass,
-      classes: Array.from(classSet),
+      detected_class: defaultClass,
+      classes: classList,
       posts,
     };
   },
@@ -3172,8 +3189,13 @@ export const OfflineStorageEngine = {
       authorId = me.student.id;
       authorName = me.student.name || authorName;
       authorPhoto = me.student.profile_photo || authorPhoto;
-      authorClass = me.student.class_name || 'General';
+      authorClass = me.student.class_name?.trim() || 'General';
     }
+
+    const resolvedClass =
+      authorRole === 'STUDENT'
+        ? authorClass || 'General'
+        : payload?.class_name?.trim() || 'General';
 
     const now = new Date().toISOString();
     let sanitizedPoll = null;
@@ -3197,7 +3219,7 @@ export const OfflineStorageEngine = {
       id: `cmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       academy_id: academyId,
       academy_name: academyName,
-      class_name: payload?.class_name?.trim() || authorClass || 'General',
+      class_name: resolvedClass,
       author_id: authorId,
       author_user_id: me?.user?.id || authorId,
       author_name: authorName,
@@ -3206,7 +3228,7 @@ export const OfflineStorageEngine = {
       author_class: authorClass,
       author_subject: authorSubject,
       category: payload?.category || 'notes_share',
-      title: String(payload?.title || '').trim() || 'Peer Study Share',
+      title: String(payload?.title || '').trim(),
       content: String(payload?.content || '').trim(),
       attachments: Array.isArray(payload?.attachments) ? payload.attachments : [],
       poll: sanitizedPoll,

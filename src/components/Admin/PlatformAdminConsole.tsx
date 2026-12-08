@@ -59,7 +59,7 @@ import { HealthRadarPanel } from './HealthRadarPanel';
 import { StudentCommunityHub } from '../Common/StudentCommunityHub';
 
 type AdminTab = 'overview' | 'health' | 'schools' | 'communities' | 'vault' | 'chatbot' | 'users' | 'broadcast';
-type SchoolInspectorTab = 'features' | 'branding' | 'teachers' | 'students' | 'content';
+type SchoolInspectorTab = 'features' | 'branding' | 'community' | 'teachers' | 'students' | 'content';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -569,7 +569,7 @@ export const PlatformAdminConsole: React.FC = () => {
           },
           {
             id: 'communities',
-            label: 'Communities',
+            label: 'Class Chats & Communities',
             icon: MessagesSquare,
           },
           { id: 'vault', label: 'Backup Vault (.academiq)', icon: FileKey2 },
@@ -1121,6 +1121,10 @@ export const PlatformAdminConsole: React.FC = () => {
                         label: 'Branding, Seal & Signature',
                       },
                       {
+                        id: 'community',
+                        label: 'Class Chats & Community',
+                      },
+                      {
                         id: 'teachers',
                         label: `Teachers / Faculty (${selectedSchoolDetail.teachers?.length || 0})`,
                       },
@@ -1148,6 +1152,7 @@ export const PlatformAdminConsole: React.FC = () => {
                         }`}
                       >
                         {st.id === 'branding' && <Palette className="w-3.5 h-3.5" />}
+                        {st.id === 'community' && <MessagesSquare className="w-3.5 h-3.5" />}
                         <span>{st.label}</span>
                       </button>
                     ))}
@@ -1529,6 +1534,15 @@ export const PlatformAdminConsole: React.FC = () => {
                             : prev
                         );
                       }}
+                    />
+                  )}
+
+                  {/* School All-Class Chats & Community Oversight */}
+                  {schoolInspectorTab === 'community' && (
+                    <StudentCommunityHub
+                      mode="admin"
+                      initialSchoolId={selectedSchoolDetail.school.academy_id}
+                      lockSchool
                     />
                   )}
                 </>

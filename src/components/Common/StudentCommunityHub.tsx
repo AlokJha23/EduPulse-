@@ -25,12 +25,11 @@ import {
   X,
   Send,
   Sparkles,
-  GraduationCap,
-  Users,
   BookOpen,
-  HelpCircle,
   School,
   RefreshCw,
+  LayoutList,
+  MessageSquareText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -47,6 +46,8 @@ import {
 
 interface StudentCommunityHubProps {
   mode: 'student' | 'teacher' | 'admin';
+  initialSchoolId?: string;
+  lockSchool?: boolean;
 }
 
 const CATEGORY_META: Record<
@@ -87,6 +88,13 @@ const QUICK_FILTERS = [
 
 type QuickFilterId = (typeof QUICK_FILTERS)[number]['id'];
 
+function canonicalClassMatch(val?: string | null): string {
+  const s = typeof val === 'string' ? val.trim().toLowerCase().replace(/\s+/g, ' ') : '';
+  if (!s) return '';
+  const m = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+  return m ? `class ${parseInt(m[1], 10)}` : s;
+}
+
 function formatRelativeTime(iso?: string): string {
   if (!iso) return 'Just now';
   try {
@@ -104,32 +112,51 @@ function formatRelativeTime(iso?: string): string {
   }
 }
 
-export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }) => {
+export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
+  mode,
+  initialSchoolId,
+  lockSchool = false,
+}) => {
   const { user, student, teacher } = useAuth();
   const currentActorId = user?.id || student?.id || teacher?.id || 'local-user';
+  const studentAutoClass = student?.class_name?.trim() || 'General';
 
   const [posts, setPosts] = useState<CommunityPost[]>([]);
-  const [classes, setClasses] = useState<string[]>(['General']);
+  const [classes, setClasses] = useState<string[]>(
+    mode === 'student' ? [studentAutoClass] : ['General']
+  );
+  const [detectedClass, setDetectedClass] = useState<string>(studentAutoClass);
   const [academyName, setAcademyName] = useState<string>('Academiq Campus');
   const [adminSchools, setAdminSchools] = useState<
     Array<{ academy_id: string; academy_name: string; academy_code: string; post_count: number }>
   >([]);
 
-  const [selectedSchoolId, setSelectedSchoolId] = useState<string>('all');
-  const [selectedClassRoom, setSelectedClassRoom] = useState<string>('all');
+  const [selectedSchoolId, setSelectedSchoolId] = useState<string>(initialSchoolId || 'all');
+  const [selectedClassRoom, setSelectedClassRoom] = useState<string>(
+    mode === 'student' ? studentAutoClass : 'all'
+  );
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [quickFilter, setQuickFilter] = useState<QuickFilterId>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [layoutMode, setLayoutMode] = useState<'community' | 'chat'>('community');
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Composer state
+  // Quick Chat Bar state (instant 1-click chat + attachments)
+  const [quickChatText, setQuickChatText] = useState('');
+  const [quickChatAtts, setQuickChatAtts] = useState<CommunityAttachment[]>([]);
+  const [sendingQuickChat, setSendingQuickChat] = useState(false);
+  const quickFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Full Post Composer state
   const [showComposer, setShowComposer] = useState(false);
-  const [composeClass, setComposeClass] = useState<string>(student?.class_name || 'General');
-  const [composeAcademyId, setComposeAcademyId] = useState<string>('');
+  const [composeClass, setComposeClass] = useState<string>(
+    mode === 'student' ? studentAutoClass : 'General'
+  );
+  const [composeAcademyId, setComposeAcademyId] = useState<string>(initialSchoolId || '');
   const [composeCategory, setComposeCategory] = useState<CommunityCategory>('notes_share');
   const [composeTitle, setComposeTitle] = useState('');
   const [composeContent, setComposeContent] = useState('');
@@ -171,6 +198,13 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3200);
   };
 
+  useEffect(() => {
+    if (initialSchoolId) {
+      setSelectedSchoolId(initialSchoolId);
+      setComposeAcademyId(initialSchoolId);
+    }
+  }, [initialSchoolId]);
+
   const loadFeed = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
@@ -182,8 +216,9 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
         setAdminSchools(res.schools || []);
         setClasses(res.classes || ['General']);
         setPosts(res.posts || []);
-        if (!composeAcademyId && res.schools?.length > 0) {
-          setComposeAcademyId(res.schools[0].academy_id);
+        if (!composeAcademyId) {
+          if (initialSchoolId) setComposeAcademyId(initialSchoolId);
+          else if (res.schools?.length > 0) setComposeAcademyId(res.schools[0].academy_id);
         }
       } else if (mode === 'teacher') {
         const res = await api.teacher.getCommunity();
@@ -192,12 +227,14 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
         setPosts(res.posts || []);
       } else {
         const res = await api.student.getCommunity();
+        const autoCls =
+          (res as any).detected_class || res.default_class || student?.class_name?.trim() || 'General';
         setAcademyName(res.academy_name || student?.academy_name || 'Academiq Campus');
-        setClasses(res.classes || ['General']);
+        setDetectedClass(autoCls);
+        setClasses([autoCls]);
+        setSelectedClassRoom(autoCls);
+        setComposeClass(autoCls);
         setPosts(res.posts || []);
-        if (res.default_class && !composeClass) {
-          setComposeClass(res.default_class);
-        }
       }
     } catch (err: any) {
       setError(err?.message || 'Unable to load community posts.');
@@ -209,13 +246,24 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
 
   useEffect(() => {
     void loadFeed();
-  }, [mode]);
+  }, [mode, initialSchoolId]);
 
+  // Keep student strictly locked to their auto-detected class
   useEffect(() => {
-    if (mode === 'student' && student?.class_name) {
-      setComposeClass(student.class_name);
+    if (mode === 'student' && student?.class_name?.trim()) {
+      const auto = student.class_name.trim();
+      setDetectedClass(auto);
+      setSelectedClassRoom(auto);
+      setComposeClass(auto);
     }
   }, [mode, student?.class_name]);
+
+  // For teachers/admin, sync composeClass when picking a specific class room
+  useEffect(() => {
+    if (mode !== 'student' && selectedClassRoom !== 'all') {
+      setComposeClass(selectedClassRoom);
+    }
+  }, [mode, selectedClassRoom]);
 
   const toggleSavePost = (postId: string) => {
     setSavedIds((prev) => {
@@ -246,6 +294,24 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     } finally {
       setReadingFiles(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSelectQuickChatFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+    setError(null);
+    try {
+      const parsed: CommunityAttachment[] = [];
+      for (const file of files.slice(0, 4)) {
+        const att = await readCommunityAttachmentFile(file);
+        parsed.push(att);
+      }
+      setQuickChatAtts((prev) => [...prev, ...parsed].slice(0, 5));
+    } catch (err: any) {
+      setError(err?.message || 'Could not attach selected file.');
+    } finally {
+      if (quickFileInputRef.current) quickFileInputRef.current.value = '';
     }
   };
 
@@ -287,6 +353,58 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     setShowLinkInput(false);
   };
 
+  const handleSendQuickChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = quickChatText.trim();
+    if (!text && quickChatAtts.length === 0) return;
+
+    const targetSchoolId =
+      mode === 'admin'
+        ? selectedSchoolId !== 'all'
+          ? selectedSchoolId
+          : composeAcademyId || adminSchools[0]?.academy_id || ''
+        : undefined;
+
+    if (mode === 'admin' && !targetSchoolId) {
+      setError('Select a school above to send a chat message.');
+      return;
+    }
+
+    const targetClass =
+      mode === 'student'
+        ? detectedClass
+        : selectedClassRoom !== 'all'
+        ? selectedClassRoom
+        : 'General';
+
+    setSendingQuickChat(true);
+    setError(null);
+    try {
+      const payload = {
+        academy_id: targetSchoolId,
+        class_name: targetClass,
+        category: 'school_talk' as CommunityCategory,
+        title: '',
+        content: text,
+        attachments: quickChatAtts,
+      };
+      const created =
+        mode === 'admin'
+          ? await api.superAdmin.createCommunityPost(payload)
+          : mode === 'teacher'
+          ? await api.teacher.createCommunityPost(payload)
+          : await api.student.createCommunityPost(payload);
+
+      setPosts((prev) => [created, ...prev]);
+      setQuickChatText('');
+      setQuickChatAtts([]);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to send message.');
+    } finally {
+      setSendingQuickChat(false);
+    }
+  };
+
   const handlePublishPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!composeTitle.trim() && !composeContent.trim() && composeAttachments.length === 0 && !showPollBuilder) {
@@ -294,7 +412,14 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
       return;
     }
 
-    if (mode === 'admin' && !composeAcademyId) {
+    const effectiveAdminSchool =
+      mode === 'admin'
+        ? selectedSchoolId !== 'all'
+          ? selectedSchoolId
+          : composeAcademyId
+        : undefined;
+
+    if (mode === 'admin' && !effectiveAdminSchool) {
       setError('Please choose which school this post belongs to.');
       return;
     }
@@ -316,8 +441,8 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     setError(null);
     try {
       const payload = {
-        academy_id: mode === 'admin' ? composeAcademyId : undefined,
-        class_name: composeClass || 'General',
+        academy_id: effectiveAdminSchool,
+        class_name: mode === 'student' ? detectedClass : composeClass || 'General',
         category: composeCategory,
         title: composeTitle.trim() || CATEGORY_META[composeCategory].label,
         content: composeContent.trim(),
@@ -342,7 +467,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
       setPollQuestion('');
       setPollOptions(['', '']);
       setShowComposer(false);
-      showToastMsg('Posted to class community!');
+      showToastMsg(`Posted to ${payload.class_name}!`);
     } catch (err: any) {
       setError(err?.message || 'Failed to publish post.');
     } finally {
@@ -466,16 +591,16 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
 
   const handleExportModerationLog = () => {
     const lines = [
-      `ACADEMIQ STUDENT COMMUNITY EXPORT`,
+      `ACADEMIQ CLASS CHAT & COMMUNITY EXPORT`,
       `Exported At: ${new Date().toLocaleString()}`,
-      `Total Posts Shown: ${filteredPosts.length}`,
+      `Total Messages/Posts Shown: ${filteredPosts.length}`,
       '====================================================',
       '',
     ];
     filteredPosts.forEach((p, idx) => {
       lines.push(
         `#${idx + 1} [${p.academy_name} • ${p.class_name}] (${CATEGORY_META[p.category]?.label || p.category})`,
-        `Title: ${p.title}`,
+        ...(p.title ? [`Title: ${p.title}`] : []),
         `By: ${p.author_name} (${p.author_role}${p.author_class ? ` • ${p.author_class}` : ''}) at ${new Date(p.created_at).toLocaleString()}`,
         `Message: ${p.content || '(No text)'}`,
         `Attachments: ${(p.attachments || []).map((a) => `${a.name} (${a.type})`).join(', ') || 'None'}`,
@@ -489,7 +614,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `community-log-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `class-community-log-${new Date().toISOString().slice(0, 10)}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -511,12 +636,18 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((p) => {
       if (mode === 'admin' && selectedSchoolId !== 'all' && p.academy_id !== selectedSchoolId) return false;
-      if (
+
+      if (mode === 'student') {
+        if (canonicalClassMatch(p.class_name) !== canonicalClassMatch(detectedClass)) {
+          return false;
+        }
+      } else if (
         selectedClassRoom !== 'all' &&
-        (p.class_name || '').trim().toLowerCase() !== selectedClassRoom.trim().toLowerCase()
+        canonicalClassMatch(p.class_name) !== canonicalClassMatch(selectedClassRoom)
       ) {
         return false;
       }
+
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
 
       if (quickFilter === 'pinned' && !p.is_pinned) return false;
@@ -544,6 +675,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
   }, [
     posts,
     mode,
+    detectedClass,
     selectedSchoolId,
     selectedClassRoom,
     selectedCategory,
@@ -552,13 +684,19 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
     searchQuery,
   ]);
 
+  const chatSortedPosts = useMemo(() => {
+    return [...filteredPosts].sort(
+      (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+    );
+  }, [filteredPosts]);
+
   const renderAttachmentBadge = (att: CommunityAttachment, compact = false) => {
     if (att.type === 'image' && att.dataUrl) {
       return (
         <div
           key={att.id}
           className={`group relative overflow-hidden rounded-2xl border border-white/60 bg-white/60 shadow-xs ${
-            compact ? 'w-28 h-20' : 'h-48 w-full'
+            compact ? 'w-32 h-24' : 'h-48 w-full'
           }`}
         >
           <img
@@ -710,31 +848,55 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
                 {mode === 'admin'
-                  ? 'All Schools Student Communities'
+                  ? 'All Schools & Classes Chat Monitor'
                   : mode === 'teacher'
-                  ? 'Student Peer Community (Faculty Oversight)'
-                  : 'Student Study Community'}
+                  ? 'All Classes Chat & Community (Faculty Oversight)'
+                  : `${detectedClass} — Student Class Chat & Community`}
               </h1>
               <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-emerald-200 border border-white/20">
-                100% Offline Ready
+                {mode === 'student' ? 'Auto-Detected Class' : 'All Classes Visible'}
               </span>
             </div>
             <p className="text-xs text-white/85 mt-1">
               {mode === 'admin'
-                ? 'Inspect every school and class community room across the platform, share announcements, and moderate posts.'
+                ? 'Inspect and moderate peer student chats, shared notes, photos & PDFs across every class of every school.'
                 : mode === 'teacher'
-                ? `${academyName} • View all class rooms, answer peer doubts, share notes, and moderate discussions.`
-                : `${academyName} • Class-wise & All-School space to share notes, photos, PDFs, and help classmates.`}
+                ? `${academyName} • Switch between any class room to view student chats, share study files, or moderate.`
+                : `${academyName} • Automatically connected to your ${detectedClass} classmates, school teachers & admin.`}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* View Mode Toggle: Community Feed vs Live Class Chat */}
+          <div className="inline-flex rounded-xl bg-black/20 p-1 border border-white/15">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('community')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                layoutMode === 'community' ? 'bg-white text-indigo-950 shadow-xs' : 'text-white/85 hover:text-white'
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span>Posts</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode('chat')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                layoutMode === 'chat' ? 'bg-white text-indigo-950 shadow-xs' : 'text-white/85 hover:text-white'
+              }`}
+            >
+              <MessageSquareText className="w-3.5 h-3.5" />
+              <span>Chat View</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => void loadFeed(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -744,7 +906,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
             <button
               type="button"
               onClick={handleExportModerationLog}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export Log</span>
@@ -754,10 +916,10 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
           <button
             type="button"
             onClick={() => setShowComposer((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-950 font-bold text-xs shadow-md hover:bg-rose-50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-indigo-950 font-bold text-xs shadow-md hover:bg-rose-50 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>{showComposer ? 'Close Composer' : 'Share Notes / Post'}</span>
+            <span>{showComposer ? 'Close Form' : 'Rich Post / Poll'}</span>
           </button>
         </div>
       </div>
@@ -772,7 +934,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
             Peer Study &amp; Mutual Help Community Guidelines (English)
           </p>
           <p>
-            This community is built strictly for students to help each other by sharing handwritten notes, PDFs, homework doubts, exam preparation tips, and positive school discussions. To ensure a safe, supportive academic environment, <strong>all teachers in this school and platform administrators can view every class room and moderate posts</strong>.
+            This community is built strictly for students to help each other by sharing handwritten notes, PDFs, homework doubts, exam preparation tips, and positive school discussions inside their own class. To maintain a safe, respectful learning space, <strong>all teachers in this school and platform administrators can view every class room chat and moderate posts</strong>.
           </p>
         </div>
       </div>
@@ -793,7 +955,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
         </div>
       )}
 
-      {/* Rich Post Composer */}
+      {/* Rich Post Composer (Notes, Polls, Multi-Format Upload) */}
       {showComposer && (
         <form
           onSubmit={handlePublishPost}
@@ -802,7 +964,9 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-indigo-700" />
-              <span>Create Community Post (Notes, Photos, PDFs, Docs, Audio &amp; Polls)</span>
+              <span>
+                Share Study Post {mode === 'student' ? `in ${detectedClass}` : '(Notes, Photos, PDFs, Audio & Polls)'}
+              </span>
             </h2>
             <button
               type="button"
@@ -814,7 +978,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {mode === 'admin' && (
+            {mode === 'admin' && !lockSchool && (
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   Target School
@@ -838,17 +1002,23 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
                 Class Room Channel
               </label>
-              <select
-                value={composeClass}
-                onChange={(e) => setComposeClass(e.target.value)}
-                className="glass-input w-full px-3 py-2 rounded-xl text-xs font-medium"
-              >
-                {classes.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls === 'General' ? 'General (All School)' : cls}
-                  </option>
-                ))}
-              </select>
+              {mode === 'student' ? (
+                <div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50/70">
+                  {detectedClass} (Auto-Detected)
+                </div>
+              ) : (
+                <select
+                  value={composeClass}
+                  onChange={(e) => setComposeClass(e.target.value)}
+                  className="glass-input w-full px-3 py-2 rounded-xl text-xs font-medium"
+                >
+                  {classes.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls === 'General' ? 'General (All School)' : cls}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -881,11 +1051,10 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
             rows={3}
             value={composeContent}
             onChange={(e) => setComposeContent(e.target.value)}
-            placeholder="Write your study note, question, or helpful message for classmates in English or Hinglish..."
+            placeholder="Write your study note, question, or helpful message for classmates..."
             className="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs leading-relaxed"
           />
 
-          {/* Multi-format upload actions */}
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
@@ -1041,7 +1210,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
 
           <div className="flex items-center justify-between gap-3 pt-1">
             <span className="text-[11px] text-slate-500">
-              Supports PNG/JPG/WebP, PDF, DOCX, PPTX, XLSX/CSV, MP3/WAV Audio, TXT &amp; Links (stored locally &amp; offline).
+              Supports PNG/JPG/WebP, PDF, DOCX, PPTX, XLSX/CSV, MP3/WAV Audio, TXT &amp; Links.
             </span>
             <button
               type="submit"
@@ -1058,7 +1227,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
       {/* Room Channels & Search/Filters */}
       <div className="glass-card rounded-3xl p-4 space-y-3.5">
         <div className="flex flex-col lg:flex-row gap-3">
-          {mode === 'admin' && (
+          {mode === 'admin' && !lockSchool && (
             <div className="sm:w-64 shrink-0">
               <select
                 value={selectedSchoolId}
@@ -1081,7 +1250,11 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search notes, doubts, file names, classmates, or subjects..."
+              placeholder={
+                mode === 'student'
+                  ? `Search ${detectedClass} chat, notes, PDFs, or classmates...`
+                  : 'Search class chats, notes, doubts, file names, or students...'
+              }
               className="glass-input w-full pl-9 pr-3 py-2 rounded-xl text-xs"
             />
           </div>
@@ -1100,63 +1273,65 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
           </select>
         </div>
 
-        {/* Class Rooms Horizontal Strip */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
-          <button
-            type="button"
-            onClick={() => setSelectedClassRoom('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
-              selectedClassRoom === 'all'
-                ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
-                : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
-            }`}
-          >
-            All Rooms ({classPostCounts.all || 0})
-          </button>
+        {/* Class Room Header: Locked Auto-Detected Class for Students OR Full Multi-Class Switcher for Teachers/Admin */}
+        {mode === 'student' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-emerald-50/90 border border-emerald-200/80 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
+              <span className="font-extrabold text-emerald-950">
+                Active Class Room: {detectedClass}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-200/70 text-emerald-900 text-[10px] font-bold">
+                Auto-Detected ({filteredPosts.length} {filteredPosts.length === 1 ? 'message' : 'messages'})
+              </span>
+            </div>
+            <span className="text-[11px] text-emerald-800/85 font-medium">
+              Strictly scoped to your class • Teachers &amp; Admin can also view
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
+            <button
+              type="button"
+              onClick={() => setSelectedClassRoom('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                selectedClassRoom === 'all'
+                  ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
+                  : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
+              }`}
+            >
+              All Classes ({classPostCounts.all || 0})
+            </button>
 
-          {classes.map((cls) => {
-            const isActive = selectedClassRoom.toLowerCase() === cls.toLowerCase();
-            const isMyClass =
-              mode === 'student' &&
-              student?.class_name &&
-              student.class_name.toLowerCase() === cls.toLowerCase();
-            const count = classPostCounts[cls] || 0;
-            return (
-              <button
-                key={cls}
-                type="button"
-                onClick={() => setSelectedClassRoom(cls)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
-                  isActive
-                    ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
-                    : isMyClass
-                    ? 'bg-emerald-50/90 text-emerald-900 border-emerald-300 hover:bg-emerald-100/80'
-                    : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
-                }`}
-              >
-                <span>{cls === 'General' ? 'General (All School)' : cls}</span>
-                {isMyClass && (
-                  <span
-                    className={`text-[9px] px-1.5 py-0.2 rounded font-bold ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-emerald-200/80 text-emerald-900'
-                    }`}
-                  >
-                    You
-                  </span>
-                )}
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 rounded-full font-bold ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+            {classes.map((cls) => {
+              const isActive = canonicalClassMatch(selectedClassRoom) === canonicalClassMatch(cls);
+              const count = classPostCounts[cls] || 0;
+              return (
+                <button
+                  key={cls}
+                  type="button"
+                  onClick={() => setSelectedClassRoom(cls)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                    isActive
+                      ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
+                      : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
+                  }`}
+                >
+                  <span>{cls === 'General' ? 'General (All School)' : cls}</span>
+                  {count > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 rounded-full font-bold ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Quick Media & Status Filters */}
         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/60">
@@ -1177,10 +1352,75 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
         </div>
       </div>
 
-      {/* Community Feed */}
+      {/* Instant Quick Class Chat Input Bar */}
+      <form
+        onSubmit={handleSendQuickChat}
+        className="glass-card rounded-2xl p-3.5 space-y-2 border border-emerald-200/70"
+      >
+        {quickChatAtts.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {quickChatAtts.map((att) => (
+              <div
+                key={att.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-indigo-900"
+              >
+                <span className="truncate max-w-[160px]">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setQuickChatAtts((prev) => prev.filter((x) => x.id !== att.id))}
+                  className="text-rose-600"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          <input
+            ref={quickFileInputRef}
+            type="file"
+            multiple
+            accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.mp3,.wav,.m4a,.ogg"
+            onChange={handleSelectQuickChatFiles}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => quickFileInputRef.current?.click()}
+            title="Attach Photo, PDF, Docs, or Audio"
+            className="p-2.5 rounded-xl bg-white/85 hover:bg-white border border-slate-200 text-slate-700 shrink-0"
+          >
+            <Paperclip className="w-4 h-4 text-indigo-700" />
+          </button>
+          <input
+            type="text"
+            value={quickChatText}
+            onChange={(e) => setQuickChatText(e.target.value)}
+            placeholder={
+              mode === 'student'
+                ? `Message ${detectedClass} classmates or attach notes/photo/PDF...`
+                : `Send quick message to ${
+                    selectedClassRoom === 'all' ? 'General (All School)' : selectedClassRoom
+                  }...`
+            }
+            className="glass-input flex-1 px-3.5 py-2.5 rounded-xl text-xs"
+          />
+          <button
+            type="submit"
+            disabled={sendingQuickChat || (!quickChatText.trim() && quickChatAtts.length === 0)}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50 shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{sendingQuickChat ? 'Sending...' : 'Send'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Main Content: Empty / Community Feed / Live Chat Stream */}
       {loading ? (
         <div className="glass-card rounded-3xl p-10 text-center text-xs text-slate-500">
-          Loading class community discussions...
+          Loading class chat &amp; community discussions...
         </div>
       ) : filteredPosts.length === 0 ? (
         <div className="glass-card rounded-3xl p-10 text-center space-y-3">
@@ -1189,22 +1429,117 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
           </div>
           <div className="space-y-1">
             <h3 className="text-sm font-bold text-slate-900">
-              No posts in {selectedClassRoom === 'all' ? 'this view' : selectedClassRoom} yet
+              No messages in {mode === 'student' ? detectedClass : selectedClassRoom === 'all' ? 'this view' : selectedClassRoom} yet
             </h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Be the first to share study notes, a textbook photo, PDF handout, voice note, or ask a classmate for help!
+              Say hello, share handwritten study notes, upload a photo/PDF, or start a study poll above!
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowComposer(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Start First Discussion</span>
-          </button>
+        </div>
+      ) : layoutMode === 'chat' ? (
+        /* CHAT STREAM VIEW */
+        <div className="glass-card rounded-3xl p-4 sm:p-5 space-y-3 max-h-[68vh] overflow-y-auto">
+          {chatSortedPosts.map((post) => {
+            const isMine =
+              post.author_user_id === currentActorId ||
+              (student?.id && post.author_id === student.id) ||
+              (teacher?.id && post.author_id === teacher.id);
+            const canDelete = mode === 'admin' || mode === 'teacher' || isMine;
+            const imageAtts = (post.attachments || []).filter((a) => a.type === 'image');
+            const otherAtts = (post.attachments || []).filter((a) => a.type !== 'image');
+
+            return (
+              <div
+                key={post.id}
+                className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+              >
+                <div
+                  className={`max-w-[90%] sm:max-w-[78%] rounded-2xl p-3.5 space-y-2 border shadow-2xs ${
+                    post.author_role === 'TEACHER'
+                      ? 'bg-indigo-50/90 border-indigo-200/80 text-slate-900'
+                      : post.author_role === 'ADMIN'
+                      ? 'bg-emerald-50/90 border-emerald-200/80 text-slate-900'
+                      : isMine
+                      ? 'bg-emerald-700 text-white border-emerald-800 rounded-br-sm'
+                      : 'bg-white/85 border-slate-200/80 text-slate-900 rounded-bl-sm'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3 text-[10px]">
+                    <div className="flex items-center gap-1.5 flex-wrap font-bold">
+                      <span>{post.author_name}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full ${
+                          post.author_role === 'TEACHER'
+                            ? 'bg-indigo-800 text-white'
+                            : post.author_role === 'ADMIN'
+                            ? 'bg-emerald-700 text-white'
+                            : isMine
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {post.author_role === 'TEACHER'
+                          ? 'Teacher'
+                          : post.author_role === 'ADMIN'
+                          ? 'Admin'
+                          : post.class_name}
+                      </span>
+                      {mode !== 'student' && (
+                        <span className="opacity-75">• {post.class_name}</span>
+                      )}
+                      {mode === 'admin' && !lockSchool && (
+                        <span className="opacity-75">• {post.academy_name}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="opacity-70">{formatRelativeTime(post.created_at)}</span>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeletePost(post.id)}
+                          className="p-0.5 rounded hover:bg-rose-500/20 text-rose-500"
+                          title="Delete message"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {post.title && (
+                    <p className="text-xs font-extrabold">{post.title}</p>
+                  )}
+                  {post.content && (
+                    <p className="text-xs whitespace-pre-wrap leading-relaxed">{post.content}</p>
+                  )}
+
+                  {imageAtts.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {imageAtts.map((att) => renderAttachmentBadge(att, true))}
+                    </div>
+                  )}
+                  {otherAtts.length > 0 && (
+                    <div className="space-y-1.5 text-slate-900">
+                      {otherAtts.map((att) => renderAttachmentBadge(att, true))}
+                    </div>
+                  )}
+
+                  {(post.replies || []).length > 0 && (
+                    <div className="pt-1.5 border-t border-black/10 space-y-1">
+                      {(post.replies || []).map((r) => (
+                        <div key={r.id} className="text-[11px] opacity-90">
+                          <strong>{r.author_name}:</strong> {r.content}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
+        /* COMMUNITY FEED VIEW */
         <div className="space-y-4">
           {filteredPosts.map((post) => {
             const catMeta = CATEGORY_META[post.category] || CATEGORY_META.notes_share;
@@ -1277,7 +1612,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/5 text-slate-700 border border-slate-300/60">
                           {post.class_name || 'General'}
                         </span>
-                        {mode === 'admin' && (
+                        {mode === 'admin' && !lockSchool && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                             <School className="w-3 h-3" />
                             <span>{post.academy_name}</span>
@@ -1402,7 +1737,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
                   </div>
                 )}
 
-                {/* Other Attachments (PDF, Docs, Audio, Links) */}
+                {/* Other Attachments */}
                 {otherAtts.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {otherAtts.map((att) => renderAttachmentBadge(att, false))}
@@ -1488,7 +1823,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({ mode }
                   </div>
 
                   <span className="text-[10px] text-slate-400">
-                    Visible to Classmates, Teachers &amp; Admin
+                    Visible to {post.class_name || 'Class'}, Teachers &amp; Admin
                   </span>
                 </div>
 

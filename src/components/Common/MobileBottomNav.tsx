@@ -2,7 +2,6 @@ import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import {
   LayoutDashboard,
-  BookOpen,
   FileCheck2,
   HelpCircle,
   CalendarCheck,
@@ -116,17 +115,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           </button>
         ) : (
           <button
-            id="btn-mobile-notes"
+            id="btn-mobile-community"
             type="button"
-            onClick={() => handleSelect('notes')}
+            onClick={() => handleSelect('community')}
             className={`flex-1 flex flex-col items-center py-1.5 px-1 rounded-xl text-[10px] transition-all cursor-pointer ${
-              active === 'notes'
+              active === 'community'
                 ? 'text-indigo-600 font-bold bg-indigo-50/70 scale-105'
                 : 'text-slate-500 hover:text-slate-900 active:scale-95'
             }`}
           >
-            <BookOpen className="w-5 h-5 mb-0.5" />
-            <span>Notes</span>
+            <MessagesSquare className="w-5 h-5 mb-0.5" />
+            <span>Class Chat</span>
           </button>
         )}
 

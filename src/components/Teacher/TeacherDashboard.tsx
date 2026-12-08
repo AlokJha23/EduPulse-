@@ -173,7 +173,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* Student Peer Community Oversight Banner */}
+      {/* All Classes Chat & Student Peer Community Oversight Banner */}
       <div
         onClick={() => onNavigate('community')}
         className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-indigo-200/70"
@@ -185,14 +185,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm font-extrabold text-slate-900">
-                Student Peer Community (All Classes Oversight)
+                All Classes Chat &amp; Community
               </h2>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
-                Teacher View
+                All Classes • Teacher View
               </span>
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
-              View student discussions, shared notes, photos &amp; PDFs across every class in your school and moderate posts.
+              View, chat, share notes/photos/PDFs, and moderate student peer rooms across every class in your school.
             </p>
           </div>
         </div>
@@ -200,7 +200,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           type="button"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors self-start sm:self-auto shrink-0"
         >
-          <span>Monitor Community</span>
+          <span>Open Class Chats</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>

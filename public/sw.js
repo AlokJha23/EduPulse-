@@ -1,4 +1,4 @@
-const CACHE_NAME = 'academiq-glass-v6';
+const CACHE_NAME = 'academiq-glass-v7';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

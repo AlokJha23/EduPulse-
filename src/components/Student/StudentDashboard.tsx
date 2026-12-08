@@ -171,7 +171,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* Peer Student Community Hub Quick Card */}
+      {/* Auto-Detected Own-Class Chat & Peer Community Card */}
       <div
         onClick={() => onNavigate('community')}
         className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-emerald-300/60"
@@ -182,13 +182,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-extrabold text-slate-900">Student Peer Community</h2>
+              <h2 className="text-sm font-extrabold text-slate-900">
+                {student?.class_name ? `${student.class_name} ` : ''}Class Chat &amp; Community
+              </h2>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                Class Rooms &amp; All School
+                {student?.class_name ? `Auto-Detected: ${student.class_name}` : 'My Class Room'}
               </span>
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
-              Share handwritten notes, photos, PDFs, audio, polls &amp; help classmates — monitored by teachers &amp; admin.
+              Chat with your {student?.class_name || 'class'} classmates, share handwritten notes, photos, PDFs &amp; polls — visible to teachers &amp; admin.
             </p>
           </div>
         </div>
@@ -196,7 +198,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
           type="button"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors self-start sm:self-auto shrink-0"
         >
-          <span>Open Community</span>
+          <span>Open Class Chat</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
