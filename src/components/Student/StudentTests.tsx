@@ -569,7 +569,7 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
                             <div className="flex-1 text-xs sm:text-sm text-slate-800 font-medium">
                               {opt.text}
                               {opt.img && (
-                                <img src={opt.img} alt="" referrerPolicy="no-referrer" className="mt-2 max-h-32 rounded-lg border border-slate-200" />
+                                <img src={opt.img} alt={`Option ${opt.key} visual`} loading="lazy" referrerPolicy="no-referrer" className="mt-2 max-h-32 rounded-lg border border-slate-200" />
                               )}
                             </div>
                           </div>
@@ -937,7 +937,7 @@ export const StudentTests: React.FC<StudentTestsProps> = ({ initialDetailTestId 
                         {/* Question Diagram if any */}
                         {(q.image_url || q.diagram_url) && (
                           <div className="mt-2 max-w-sm rounded-xl overflow-hidden border border-slate-200">
-                            <img src={q.image_url || q.diagram_url} alt="" referrerPolicy="no-referrer" className="w-full h-auto" />
+                            <img src={q.image_url || q.diagram_url} alt={`Question ${idx + 1} diagram`} loading="lazy" referrerPolicy="no-referrer" className="w-full h-auto" />
                           </div>
                         )}
 

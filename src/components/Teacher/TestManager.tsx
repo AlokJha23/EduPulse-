@@ -718,7 +718,7 @@ export const TestManager: React.FC = () => {
 
                           {q.image_url && (
                             <div className="flex items-center gap-2">
-                              <img src={q.image_url} alt="" className="h-8 w-12 object-cover rounded border" />
+                              <img src={q.image_url} alt={`Question ${idx + 1} diagram thumbnail`} loading="lazy" className="h-8 w-12 object-cover rounded border" />
                               <button
                                 type="button"
                                 onClick={() => handleQuestionChange(idx, 'image_url', '')}

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -5,7 +6,7 @@ import { Role } from '../src/types';
 import { getDB } from './db.ts';
 import { SchoolFeatureKey, normalizeFeatureKeys } from '../src/utils/featureFlags.ts';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'edupulse_secure_jwt_secret_token_key_2026';
+export const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 
 export interface TokenPayload {
   userId: string;

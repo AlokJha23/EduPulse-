@@ -350,7 +350,7 @@ export const NotesManager: React.FC<NotesManagerProps> = ({ initialDetailMateria
                   {/* Thumbnail if picture note */}
                   {previewImg && (
                     <div className="mb-3 h-32 rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
-                      <img src={previewImg} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      <img src={previewImg} alt={`${mat.title || 'Study note'} preview`} loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                     </div>
                   )}
 

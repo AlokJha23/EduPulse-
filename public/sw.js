@@ -1,10 +1,18 @@
-const CACHE_NAME = 'academiq-glass-v7';
+const CACHE_NAME = 'academiq-glass-v9';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.svg',
   '/logo.png',
+  '/social-preview.jpg',
+  '/social-teachers.jpg',
+  '/social-students.jpg',
+  '/social-tests.jpg',
+  '/social-notes.jpg',
+  '/social-community.jpg',
+  '/robots.txt',
+  '/sitemap.xml',
 ];
 
 self.addEventListener('install', (event) => {

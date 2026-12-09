@@ -26,10 +26,22 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { readImageFileAsDataUrl } from '../../utils/imageUpload';
+import {
+  isValidEmail,
+  isValidHttpUrl,
+  isValidPhone,
+  isValidYear,
+  sanitizeHref,
+} from '../../utils/urlValidation';
+import { openCookiePreferencesModal } from '../Common/CookieConsentBanner';
 
 type TabMode = 'teacher_login' | 'student_login' | 'teacher_signup' | 'student_signup';
 
-export const LoginView: React.FC = () => {
+interface LoginViewProps {
+  initialRole?: 'TEACHER' | 'STUDENT';
+}
+
+export const LoginView: React.FC<LoginViewProps> = ({ initialRole }) => {
   const {
     loginTeacher,
     signupTeacher,
@@ -38,7 +50,9 @@ export const LoginView: React.FC = () => {
     clearAuthError,
   } = useAuth();
 
-  const [tab, setTab] = useState<TabMode>('teacher_login');
+  const [tab, setTab] = useState<TabMode>(
+    initialRole === 'STUDENT' ? 'student_login' : 'teacher_login'
+  );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -136,13 +150,31 @@ export const LoginView: React.FC = () => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     clearAllErrors();
-    setLoading(true);
 
+    const cleanId = identifier.trim();
+    if (!cleanId) {
+      setError(
+        tab === 'teacher_login'
+          ? 'Please enter your Teacher ID or registered email address.'
+          : 'Please enter your Student ID or registered email address.'
+      );
+      return;
+    }
+    if (cleanId.includes('@') && !isValidEmail(cleanId)) {
+      setError('Please enter a valid email address format (e.g. name@school.edu).');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your account password.');
+      return;
+    }
+
+    setLoading(true);
     try {
       if (tab === 'teacher_login') {
-        await loginTeacher(identifier, password);
+        await loginTeacher(cleanId, password);
       } else if (tab === 'student_login') {
-        await loginStudent(identifier, password);
+        await loginStudent(cleanId, password);
       }
     } catch (err: any) {
       setError(err.message || 'Login failed. Please check your credentials.');
@@ -160,13 +192,53 @@ export const LoginView: React.FC = () => {
       return;
     }
 
-    if (schoolRegType === 'new_school' && !teacherInstitution.trim()) {
-      setError('Please enter the School / Institution Name.');
+    if (schoolRegType === 'new_school' && teacherInstitution.trim().length < 2) {
+      setError('Please enter a valid School / Institution Name (at least 2 characters).');
       return;
     }
 
     if (schoolRegType === 'join_school' && !schoolCodeInput.trim()) {
       setError('Please enter the School Join Code provided by your Principal.');
+      return;
+    }
+
+    if (teacherName.trim().length < 2) {
+      setError('Please enter your full Faculty / Principal name (at least 2 characters).');
+      return;
+    }
+
+    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(teacherId.trim())) {
+      setError('Teacher ID must be 3–40 characters using only letters, numbers, dots, underscores, or hyphens.');
+      return;
+    }
+
+    if (!isValidEmail(teacherEmail)) {
+      setError('Please enter a valid institutional email address.');
+      return;
+    }
+
+    if (teacherPhone.trim() && !isValidPhone(teacherPhone)) {
+      setError('Please enter a valid phone number (7–15 digits).');
+      return;
+    }
+
+    if (schoolContactPhone.trim() && !isValidPhone(schoolContactPhone)) {
+      setError('Please enter a valid official school contact phone number.');
+      return;
+    }
+
+    if (schoolContactEmail.trim() && !isValidEmail(schoolContactEmail)) {
+      setError('Please enter a valid official school email address.');
+      return;
+    }
+
+    if (schoolWebsite.trim() && !isValidHttpUrl(schoolWebsite)) {
+      setError('Please enter a valid school website URL (e.g. https://yourschool.edu).');
+      return;
+    }
+
+    if (establishedYear.trim() && !isValidYear(establishedYear)) {
+      setError('Established Year must be a 4-digit year (e.g. 2005).');
       return;
     }
 
@@ -180,34 +252,36 @@ export const LoginView: React.FC = () => {
       return;
     }
 
+    const sanitizedWebsite = schoolWebsite.trim() ? sanitizeHref(schoolWebsite) || '' : '';
+
     setLoading(true);
     try {
       await signupTeacher({
-        name: teacherName,
-        teacher_id: teacherId,
-        email: teacherEmail,
-        phone: teacherPhone,
+        name: teacherName.trim(),
+        teacher_id: teacherId.trim(),
+        email: teacherEmail.trim(),
+        phone: teacherPhone.trim(),
         password: teacherPassword,
         confirm_password: teacherConfirmPassword,
-        subject: teacherSubject || 'General Academics',
-        institution: teacherInstitution || verifiedAcademyName || 'Academic Institute',
+        subject: teacherSubject.trim() || 'General Academics',
+        institution: teacherInstitution.trim() || verifiedAcademyName || 'Academic Institute',
         academy_logo: schoolRegType === 'new_school' ? academyLogo : verifiedAcademyLogo || '',
         registration_type: schoolRegType,
-        school_code: schoolCodeInput,
+        school_code: schoolCodeInput.trim(),
         board: schoolBoard,
         institute_type: instituteType,
-        principal_name: principalName,
-        vice_principal_name: vicePrincipalName,
-        tagline: schoolTagline,
-        timings: schoolTimings,
-        contact_phone: schoolContactPhone || teacherPhone,
-        contact_email: schoolContactEmail || teacherEmail,
-        website: schoolWebsite,
-        affiliation_number: affiliationNumber,
-        established_year: establishedYear,
-        address: campusAddress,
-        city_state: cityState,
-        about: aboutSchool,
+        principal_name: principalName.trim(),
+        vice_principal_name: vicePrincipalName.trim(),
+        tagline: schoolTagline.trim(),
+        timings: schoolTimings.trim(),
+        contact_phone: schoolContactPhone.trim() || teacherPhone.trim(),
+        contact_email: schoolContactEmail.trim() || teacherEmail.trim(),
+        website: sanitizedWebsite,
+        affiliation_number: affiliationNumber.trim(),
+        established_year: establishedYear.trim(),
+        address: campusAddress.trim(),
+        city_state: cityState.trim(),
+        about: aboutSchool.trim(),
         faculty_passcode: facultyPasscode.trim(),
       });
     } catch (err: any) {
@@ -396,7 +470,7 @@ export const LoginView: React.FC = () => {
                     </p>
                   </div>
 
-                  <form id="teacher-login-form" onSubmit={handleLogin} className="space-y-4">
+                  <form id="teacher-login-form" noValidate onSubmit={handleLogin} className="space-y-4">
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
                         Teacher ID or Email Address
@@ -474,7 +548,7 @@ export const LoginView: React.FC = () => {
 
               {/* 2. STUDENT LOGIN FORM */}
               {tab === 'student_login' && (
-                <form id="student-login-form" onSubmit={handleLogin} className="space-y-4">
+                <form id="student-login-form" noValidate onSubmit={handleLogin} className="space-y-4">
                   <div className="mb-2">
                     <h2 className="text-xl font-bold text-slate-900">Student Portal Sign In</h2>
                     <p className="text-slate-500 text-xs mt-0.5">
@@ -555,7 +629,7 @@ export const LoginView: React.FC = () => {
                     </div>
 
                     {/* Passcode Verification Form */}
-                    <form onSubmit={handleVerifyPasscode} className="mt-5 space-y-3">
+                    <form noValidate onSubmit={handleVerifyPasscode} className="mt-5 space-y-3">
                       {passcodeError && (
                         <div id="passcode-error-message" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
                           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -646,7 +720,7 @@ export const LoginView: React.FC = () => {
                     </p>
                   </div>
 
-                  <form id="teacher-signup-form" onSubmit={handleTeacherSignup} className="space-y-3.5">
+                  <form id="teacher-signup-form" noValidate onSubmit={handleTeacherSignup} className="space-y-3.5">
                     {/* School Registration Type Selector */}
                     <div className="p-1 bg-slate-100 rounded-xl border border-slate-200 grid grid-cols-2 text-xs font-semibold">
                       <button
@@ -1151,8 +1225,16 @@ export const LoginView: React.FC = () => {
             </a>
           </span>
         </div>
-        <p className="text-[11px] text-slate-400">
-          Academiq Education Platform • API-Free Glassmorphic Architecture
+        <p className="text-[11px] text-slate-300 flex flex-wrap items-center justify-center gap-2">
+          <span>Academiq Education Platform</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => openCookiePreferencesModal()}
+            className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
+          >
+            Storage &amp; Cookie Settings
+          </button>
         </p>
       </footer>
     </div>

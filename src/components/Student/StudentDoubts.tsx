@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { Doubt, DoubtAttachment } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { sanitizeHref } from '../../utils/urlValidation';
 import {
   HelpCircle,
   Plus,
@@ -422,7 +423,7 @@ export const StudentDoubts: React.FC<StudentDoubtsProps> = ({ initialDetailDoubt
                       <div className="flex items-center gap-2">
                         <div className="w-5 h-5 rounded-full bg-slate-200 overflow-hidden shrink-0 flex items-center justify-center text-[10px] font-bold text-slate-700">
                           {doubt.student_photo ? (
-                            <img src={doubt.student_photo} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                            <img src={doubt.student_photo} alt={`${doubt.student_name} profile`} loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                           ) : (
                             doubt.student_name.charAt(0)
                           )}
@@ -522,12 +523,12 @@ export const StudentDoubts: React.FC<StudentDoubtsProps> = ({ initialDetailDoubt
                             </div>
                           </div>
 
-                          {att.url && (
+                          {sanitizeHref(att.url) && (
                             <a
-                              href={att.url}
+                              href={sanitizeHref(att.url)}
                               download={att.name}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg shrink-0"
                               title="Open full resolution"
                             >
@@ -610,10 +611,10 @@ export const StudentDoubts: React.FC<StudentDoubtsProps> = ({ initialDetailDoubt
                           {reply.attachments.map((rAtt, rIdx) => (
                             <a
                               key={rIdx}
-                              href={rAtt.url}
+                              href={sanitizeHref(rAtt.url)}
                               download={rAtt.name}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs text-indigo-600 font-medium hover:bg-indigo-50"
                             >
                               <Paperclip className="w-3.5 h-3.5" />

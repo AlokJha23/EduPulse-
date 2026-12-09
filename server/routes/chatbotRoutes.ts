@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { getDB, saveDB } from '../db';
-import { TokenPayload } from '../auth';
+import { JWT_SECRET, TokenPayload } from '../auth';
 import {
   generateSmartChatbotReply,
   SmartChatContext,
@@ -9,8 +9,6 @@ import {
 } from '../../src/utils/smartChatbotEngine.ts';
 
 export const chatbotRouter = Router();
-
-const JWT_SECRET = process.env.JWT_SECRET || 'edupulse_secure_jwt_secret_token_key_2026';
 
 interface OptionalUserContext extends SmartChatContext {
   userId?: string;

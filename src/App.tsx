@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginView } from './components/Auth/LoginView';
 import { ForcePasswordChangeModal } from './components/Auth/ForcePasswordChangeModal';
@@ -8,48 +8,145 @@ import { MobileBottomNav } from './components/Common/MobileBottomNav';
 import { NotificationDrawer } from './components/Common/NotificationDrawer';
 import { GlobalSearchModal } from './components/Common/GlobalSearchModal';
 import { NetworkStatusIndicator } from './components/Common/NetworkStatusIndicator';
-import { SchoolProfileSection } from './components/Common/SchoolProfileSection';
 import { SupportChatWidget } from './components/Common/SupportChatWidget';
-import { LeaveAndPtmPanel } from './components/Common/LeaveAndPtmPanel';
-import { ParentReportHub } from './components/Common/ParentReportHub';
-import { PlatformAdminConsole } from './components/Admin/PlatformAdminConsole';
-import { StudentCommunityHub } from './components/Common/StudentCommunityHub';
+import { CookieConsentBanner } from './components/Common/CookieConsentBanner';
+import { NotFoundPage } from './components/Common/NotFoundPage';
 import { isViewAllowedForRole, isSuperAdminUser } from './utils/rbac';
+import {
+  getRouteSeoMetadata,
+  isKnownSeoRoute,
+  normalizeSeoPath,
+  resolvePublicOrigin,
+} from './seo/metadata';
 
-// Teacher Views
+// Primary dashboards stay eager for instant first paint; secondary views load on-demand
 import { TeacherDashboard } from './components/Teacher/TeacherDashboard';
-import { StudentManagement } from './components/Teacher/StudentManagement';
-import { ClassManagement } from './components/Teacher/ClassManagement';
-import { AttendanceTracker } from './components/Teacher/AttendanceTracker';
-import { NotesManager } from './components/Teacher/NotesManager';
-import { TeacherDoubts } from './components/Teacher/TeacherDoubts';
-import { AssignmentManager } from './components/Teacher/AssignmentManager';
-import { TestManager } from './components/Teacher/TestManager';
-import { MarksManager } from './components/Teacher/MarksManager';
-import { AnnouncementManager } from './components/Teacher/AnnouncementManager';
-import { ReportsManager } from './components/Teacher/ReportsManager';
-import { TeacherProfileSettings } from './components/Teacher/TeacherProfileSettings';
-import { FacultyCollaboration } from './components/Teacher/FacultyCollaboration';
-
-// Student Views
 import { StudentDashboard } from './components/Student/StudentDashboard';
-import { StudentNotesLibrary } from './components/Student/StudentNotesLibrary';
-import { StudentDoubts } from './components/Student/StudentDoubts';
-import { StudentAssignments } from './components/Student/StudentAssignments';
-import { StudentTests } from './components/Student/StudentTests';
-import { StudentAttendance } from './components/Student/StudentAttendance';
-import { StudentMarks } from './components/Student/StudentMarks';
-import { StudentAnnouncements } from './components/Student/StudentAnnouncements';
-import { StudentProfile } from './components/Student/StudentProfile';
+
+const PlatformAdminConsole = lazy(() =>
+  import('./components/Admin/PlatformAdminConsole').then((m) => ({ default: m.PlatformAdminConsole }))
+);
+const StudentCommunityHub = lazy(() =>
+  import('./components/Common/StudentCommunityHub').then((m) => ({ default: m.StudentCommunityHub }))
+);
+const SchoolProfileSection = lazy(() =>
+  import('./components/Common/SchoolProfileSection').then((m) => ({ default: m.SchoolProfileSection }))
+);
+const LeaveAndPtmPanel = lazy(() =>
+  import('./components/Common/LeaveAndPtmPanel').then((m) => ({ default: m.LeaveAndPtmPanel }))
+);
+const ParentReportHub = lazy(() =>
+  import('./components/Common/ParentReportHub').then((m) => ({ default: m.ParentReportHub }))
+);
+
+// Lazy-loaded Teacher Views
+const StudentManagement = lazy(() =>
+  import('./components/Teacher/StudentManagement').then((m) => ({ default: m.StudentManagement }))
+);
+const ClassManagement = lazy(() =>
+  import('./components/Teacher/ClassManagement').then((m) => ({ default: m.ClassManagement }))
+);
+const AttendanceTracker = lazy(() =>
+  import('./components/Teacher/AttendanceTracker').then((m) => ({ default: m.AttendanceTracker }))
+);
+const NotesManager = lazy(() =>
+  import('./components/Teacher/NotesManager').then((m) => ({ default: m.NotesManager }))
+);
+const TeacherDoubts = lazy(() =>
+  import('./components/Teacher/TeacherDoubts').then((m) => ({ default: m.TeacherDoubts }))
+);
+const AssignmentManager = lazy(() =>
+  import('./components/Teacher/AssignmentManager').then((m) => ({ default: m.AssignmentManager }))
+);
+const TestManager = lazy(() =>
+  import('./components/Teacher/TestManager').then((m) => ({ default: m.TestManager }))
+);
+const MarksManager = lazy(() =>
+  import('./components/Teacher/MarksManager').then((m) => ({ default: m.MarksManager }))
+);
+const AnnouncementManager = lazy(() =>
+  import('./components/Teacher/AnnouncementManager').then((m) => ({ default: m.AnnouncementManager }))
+);
+const ReportsManager = lazy(() =>
+  import('./components/Teacher/ReportsManager').then((m) => ({ default: m.ReportsManager }))
+);
+const TeacherProfileSettings = lazy(() =>
+  import('./components/Teacher/TeacherProfileSettings').then((m) => ({ default: m.TeacherProfileSettings }))
+);
+const FacultyCollaboration = lazy(() =>
+  import('./components/Teacher/FacultyCollaboration').then((m) => ({ default: m.FacultyCollaboration }))
+);
+
+// Lazy-loaded Student Views
+const StudentNotesLibrary = lazy(() =>
+  import('./components/Student/StudentNotesLibrary').then((m) => ({ default: m.StudentNotesLibrary }))
+);
+const StudentDoubts = lazy(() =>
+  import('./components/Student/StudentDoubts').then((m) => ({ default: m.StudentDoubts }))
+);
+const StudentAssignments = lazy(() =>
+  import('./components/Student/StudentAssignments').then((m) => ({ default: m.StudentAssignments }))
+);
+const StudentTests = lazy(() =>
+  import('./components/Student/StudentTests').then((m) => ({ default: m.StudentTests }))
+);
+const StudentAttendance = lazy(() =>
+  import('./components/Student/StudentAttendance').then((m) => ({ default: m.StudentAttendance }))
+);
+const StudentMarks = lazy(() =>
+  import('./components/Student/StudentMarks').then((m) => ({ default: m.StudentMarks }))
+);
+const StudentAnnouncements = lazy(() =>
+  import('./components/Student/StudentAnnouncements').then((m) => ({ default: m.StudentAnnouncements }))
+);
+const StudentProfile = lazy(() =>
+  import('./components/Student/StudentProfile').then((m) => ({ default: m.StudentProfile }))
+);
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="glass-card rounded-2xl p-8 text-center text-sm font-medium text-slate-600">
+    Loading workspace module...
+  </div>
+);
+
+function isKnownAppPath(pathname: string): boolean {
+  return isKnownSeoRoute(pathname);
+}
+
+const VIEW_TO_SEO_PATH: Record<string, string> = {
+  dashboard: '/',
+  tests: '/tests',
+  notes: '/notes',
+  community: '/community',
+};
 
 const AppContent: React.FC = () => {
   const { user, teacher, student, role, isLoading, mustChangePassword, setMustChangePassword, hasFeature } = useAuth();
-  const [currentView, setCurrentView] = useState<string>('dashboard');
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const initialRouteMeta = getRouteSeoMetadata(
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [currentView, setCurrentView] = useState<string>(initialRouteMeta.defaultView || 'dashboard');
   const [initialDetailId, setInitialDetailId] = useState<string | undefined>(undefined);
 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  const isNotFound = !isKnownAppPath(pathname);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleReturnHomeFrom404 = () => {
+    window.history.pushState({}, '', '/');
+    setPathname('/');
+  };
 
   const isFeatureAllowedForView = (view: string) => {
     if (view === 'leave-ptm') return hasFeature('leave_ptm');
@@ -58,7 +155,6 @@ const AppContent: React.FC = () => {
   };
 
   const handleNavigate = (view: string, detailId?: string) => {
-    // RBAC & Per-School Feature Security Check
     const effectiveRole = role || user?.role;
     if (
       !isViewAllowedForRole(effectiveRole, view, user?.email, teacher?.email, student?.email) ||
@@ -71,6 +167,14 @@ const AppContent: React.FC = () => {
     }
     setCurrentView(view);
     setInitialDetailId(detailId);
+
+    if (typeof window !== 'undefined' && !isNotFound) {
+      const targetPath = VIEW_TO_SEO_PATH[view] || '/';
+      if (normalizeSeoPath(window.location.pathname) !== targetPath) {
+        window.history.replaceState({}, '', targetPath);
+        setPathname(targetPath);
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -87,16 +191,68 @@ const AppContent: React.FC = () => {
     }
   }, [user, teacher, student, role, currentView, hasFeature]);
 
-  // Dynamically reflect the institution/school name in browser tab title
+  // Dynamically sync browser title, SEO meta descriptions, canonical URL & OpenGraph/Twitter tags
   useEffect(() => {
+    const routeMeta = getRouteSeoMetadata(pathname);
     const schoolName = teacher?.academy_name || teacher?.institution || student?.academy_name;
-    document.title = schoolName ? `${schoolName} • Academiq` : 'Academiq Education Suite';
-  }, [teacher?.academy_name, teacher?.institution, student?.academy_name]);
+    const computedTitle =
+      isNotFound || !schoolName
+        ? routeMeta.title
+        : `${schoolName} – ${routeMeta.eyebrow || 'Academiq Learning Suite'}`;
+
+    document.title = computedTitle;
+
+    if (typeof window !== 'undefined') {
+      const setMetaTag = (attr: 'name' | 'property', key: string, content: string) => {
+        let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+        if (!el) {
+          el = document.createElement('meta');
+          el.setAttribute(attr, key);
+          document.head.appendChild(el);
+        }
+        el.content = content;
+      };
+
+      const origin = resolvePublicOrigin(window.location.origin);
+      const canonicalPath = routeMeta.isNotFound ? pathname : routeMeta.path;
+      const canonicalUrl = `${origin}${canonicalPath}`;
+      const absSocialImg = `${origin}${routeMeta.imagePath}`;
+
+      let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+      if (!canonicalLink) {
+        canonicalLink = document.createElement('link');
+        canonicalLink.rel = 'canonical';
+        document.head.appendChild(canonicalLink);
+      }
+      canonicalLink.href = canonicalUrl;
+
+      setMetaTag('name', 'description', routeMeta.description);
+      setMetaTag('name', 'robots', routeMeta.robots || 'index, follow');
+      setMetaTag('property', 'og:title', computedTitle);
+      setMetaTag('property', 'og:description', routeMeta.ogDescription);
+      setMetaTag('property', 'og:url', canonicalUrl);
+      setMetaTag('property', 'og:image', absSocialImg);
+      setMetaTag('property', 'og:image:secure_url', absSocialImg);
+      setMetaTag('property', 'og:image:alt', routeMeta.imageAlt);
+      setMetaTag('name', 'twitter:title', computedTitle);
+      setMetaTag('name', 'twitter:description', routeMeta.ogDescription);
+      setMetaTag('name', 'twitter:image', absSocialImg);
+      setMetaTag('name', 'twitter:image:alt', routeMeta.imageAlt);
+    }
+  }, [isNotFound, pathname, teacher?.academy_name, teacher?.institution, student?.academy_name]);
+
+  if (isNotFound) {
+    return (
+      <>
+        <NotFoundPage requestedPath={pathname} onGoHome={handleReturnHomeFrom404} />
+        <CookieConsentBanner />
+      </>
+    );
+  }
 
   if (isLoading) {
     return (
       <div className="min-h-screen glass-ambient-dark relative overflow-hidden flex flex-col items-center justify-between p-6 text-white selection:bg-indigo-500 selection:text-white">
-        {/* Ambient Glowing Orbs */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="glass-orb absolute -top-28 -left-24 w-96 h-96 rounded-full bg-rose-400/25 blur-3xl" />
           <div className="glass-orb-delayed absolute top-1/3 -right-28 w-96 h-96 rounded-full bg-emerald-400/22 blur-3xl" />
@@ -105,7 +261,6 @@ const AppContent: React.FC = () => {
 
         <div className="w-full" />
 
-        {/* Center: Frosted Obsidian Glass Splash Card */}
         <div className="relative z-10 glass-dark-card rounded-3xl px-8 py-9 flex flex-col items-center text-center max-w-md w-full mx-auto space-y-5 animate-in fade-in zoom-in-95 duration-300">
           <div className="relative">
             <img
@@ -114,16 +269,13 @@ const AppContent: React.FC = () => {
               referrerPolicy="no-referrer"
               className="w-20 h-20 rounded-2xl object-cover shadow-2xl shadow-indigo-500/40 ring-2 ring-white/30 bg-white/95 p-0.5"
             />
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-slate-900/90 border-2 border-indigo-300 flex items-center justify-center">
-              <div className="w-2.5 h-2.5 bg-emerald-400 rounded-full animate-pulse" />
-            </div>
           </div>
 
           <div className="space-y-1">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               Academiq
             </h1>
-            <p className="text-xs font-medium text-slate-300">
+            <p className="text-xs font-medium text-slate-200">
               Academic &amp; Online Mock Test Excellence Suite
             </p>
           </div>
@@ -134,13 +286,12 @@ const AppContent: React.FC = () => {
             </div>
           </div>
 
-          {/* User Requested Requirement: Build by "Alok" & "For More Details" - "alokkumar02012@gmail.com" */}
           <div className="pt-4 border-t border-white/15 w-full space-y-2">
             <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-slate-100 backdrop-blur-md">
               <span>Build by <strong className="text-indigo-300 font-bold">"Alok"</strong></span>
             </div>
-            <div className="text-xs text-slate-300 flex flex-col sm:flex-row items-center justify-center gap-1.5">
-              <span className="text-slate-300">"For More Details" -</span>
+            <div className="text-xs text-slate-200 flex flex-col sm:flex-row items-center justify-center gap-1.5">
+              <span>"For More Details" -</span>
               <a
                 href="mailto:alokkumar02012@gmail.com"
                 className="text-emerald-300 hover:text-emerald-200 font-mono font-medium underline underline-offset-2 transition-colors"
@@ -151,8 +302,8 @@ const AppContent: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative z-10 text-[11px] text-slate-400 font-medium pb-2">
-          Academiq Workspace • Offline Capable Architecture
+        <div className="relative z-10 text-[11px] text-slate-300 font-medium pb-2">
+          Academiq Workspace · Offline Capable Architecture
         </div>
       </div>
     );
@@ -161,8 +312,9 @@ const AppContent: React.FC = () => {
   if (!user) {
     return (
       <>
-        <LoginView />
+        <LoginView initialRole={getRouteSeoMetadata(pathname).defaultRole} />
         <SupportChatWidget />
+        <CookieConsentBanner />
       </>
     );
   }
@@ -180,7 +332,7 @@ const AppContent: React.FC = () => {
     user.role?.toLowerCase() === 'student';
 
   return (
-    <div className="academiq-glass-shell min-h-screen relative flex flex-col antialiased text-slate-900 selection:bg-indigo-500 selection:text-white">
+    <div className="academiq-glass-shell min-h-screen relative flex flex-col antialiased text-slate-900 overflow-x-hidden selection:bg-indigo-500 selection:text-white">
       {/* Atmospheric Fixed Glassmorphism Backdrop & Glowing Orbs */}
       <div className="fixed inset-0 -z-10 glass-ambient-canvas pointer-events-none overflow-hidden">
         <div className="glass-orb absolute -top-32 -left-24 w-[440px] h-[440px] rounded-full bg-rose-300/24 blur-3xl" />
@@ -217,79 +369,81 @@ const AppContent: React.FC = () => {
 
         {/* Main Content Area */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-7xl mx-auto w-full">
-          {isTeacher && (
-            <>
-              {currentView === 'dashboard' && <TeacherDashboard onNavigate={handleNavigate} />}
-              {currentView === 'students' && (
-                <StudentManagement initialDetailStudentId={initialDetailId} />
-              )}
-              {currentView === 'classes' && <ClassManagement />}
-              {currentView === 'attendance' && <AttendanceTracker />}
-              {currentView === 'notes' && (
-                <NotesManager initialDetailMaterialId={initialDetailId} />
-              )}
-              {currentView === 'doubts' && (
-                <TeacherDoubts initialDetailDoubtId={initialDetailId} />
-              )}
-              {currentView === 'community' && <StudentCommunityHub mode="teacher" />}
-              {currentView === 'assignments' && (
-                <AssignmentManager initialDetailAssignmentId={initialDetailId} />
-              )}
-              {currentView === 'tests' && <TestManager />}
-              {currentView === 'marks' && <MarksManager />}
-              {currentView === 'announcements' && (
-                <AnnouncementManager initialDetailAnnouncementId={initialDetailId} />
-              )}
-              {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
-                <LeaveAndPtmPanel mode="teacher" />
-              )}
-              {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
-                <ParentReportHub mode="teacher" />
-              )}
-              {currentView === 'reports' && <ReportsManager />}
-              {currentView === 'school-profile' && <SchoolProfileSection mode="teacher" />}
-              {currentView === 'staff' && <FacultyCollaboration />}
-              {currentView === 'profile' && <TeacherProfileSettings />}
-              {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
-                <PlatformAdminConsole />
-              )}
-            </>
-          )}
+          <Suspense fallback={<ViewLoadingFallback />}>
+            {isTeacher && (
+              <>
+                {currentView === 'dashboard' && <TeacherDashboard onNavigate={handleNavigate} />}
+                {currentView === 'students' && (
+                  <StudentManagement initialDetailStudentId={initialDetailId} />
+                )}
+                {currentView === 'classes' && <ClassManagement />}
+                {currentView === 'attendance' && <AttendanceTracker />}
+                {currentView === 'notes' && (
+                  <NotesManager initialDetailMaterialId={initialDetailId} />
+                )}
+                {currentView === 'doubts' && (
+                  <TeacherDoubts initialDetailDoubtId={initialDetailId} />
+                )}
+                {currentView === 'community' && <StudentCommunityHub mode="teacher" />}
+                {currentView === 'assignments' && (
+                  <AssignmentManager initialDetailAssignmentId={initialDetailId} />
+                )}
+                {currentView === 'tests' && <TestManager />}
+                {currentView === 'marks' && <MarksManager />}
+                {currentView === 'announcements' && (
+                  <AnnouncementManager initialDetailAnnouncementId={initialDetailId} />
+                )}
+                {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
+                  <LeaveAndPtmPanel mode="teacher" />
+                )}
+                {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
+                  <ParentReportHub mode="teacher" />
+                )}
+                {currentView === 'reports' && <ReportsManager />}
+                {currentView === 'school-profile' && <SchoolProfileSection mode="teacher" />}
+                {currentView === 'staff' && <FacultyCollaboration />}
+                {currentView === 'profile' && <TeacherProfileSettings />}
+                {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
+                  <PlatformAdminConsole />
+                )}
+              </>
+            )}
 
-          {isStudent && (
-            <>
-              {currentView === 'dashboard' && <StudentDashboard onNavigate={handleNavigate} />}
-              {currentView === 'notes' && (
-                <StudentNotesLibrary initialDetailMaterialId={initialDetailId} />
-              )}
-              {currentView === 'doubts' && (
-                <StudentDoubts initialDetailDoubtId={initialDetailId} />
-              )}
-              {currentView === 'community' && <StudentCommunityHub mode="student" />}
-              {currentView === 'assignments' && (
-                <StudentAssignments initialDetailAssignmentId={initialDetailId} />
-              )}
-              {currentView === 'tests' && (
-                <StudentTests initialDetailTestId={initialDetailId} />
-              )}
-              {currentView === 'attendance' && <StudentAttendance />}
-              {currentView === 'marks' && <StudentMarks />}
-              {currentView === 'announcements' && (
-                <StudentAnnouncements initialDetailAnnouncementId={initialDetailId} />
-              )}
-              {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
-                <LeaveAndPtmPanel mode="student" />
-              )}
-              {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
-                <ParentReportHub mode="student" />
-              )}
-              {currentView === 'school-profile' && <SchoolProfileSection mode="student" />}
-              {currentView === 'profile' && <StudentProfile />}
-              {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
-                <PlatformAdminConsole />
-              )}
-            </>
-          )}
+            {isStudent && (
+              <>
+                {currentView === 'dashboard' && <StudentDashboard onNavigate={handleNavigate} />}
+                {currentView === 'notes' && (
+                  <StudentNotesLibrary initialDetailMaterialId={initialDetailId} />
+                )}
+                {currentView === 'doubts' && (
+                  <StudentDoubts initialDetailDoubtId={initialDetailId} />
+                )}
+                {currentView === 'community' && <StudentCommunityHub mode="student" />}
+                {currentView === 'assignments' && (
+                  <StudentAssignments initialDetailAssignmentId={initialDetailId} />
+                )}
+                {currentView === 'tests' && (
+                  <StudentTests initialDetailTestId={initialDetailId} />
+                )}
+                {currentView === 'attendance' && <StudentAttendance />}
+                {currentView === 'marks' && <StudentMarks />}
+                {currentView === 'announcements' && (
+                  <StudentAnnouncements initialDetailAnnouncementId={initialDetailId} />
+                )}
+                {currentView === 'leave-ptm' && hasFeature('leave_ptm') && (
+                  <LeaveAndPtmPanel mode="student" />
+                )}
+                {currentView === 'parent-report' && hasFeature('parent_weekly_report') && (
+                  <ParentReportHub mode="student" />
+                )}
+                {currentView === 'school-profile' && <SchoolProfileSection mode="student" />}
+                {currentView === 'profile' && <StudentProfile />}
+                {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
+                  <PlatformAdminConsole />
+                )}
+              </>
+            )}
+          </Suspense>
         </main>
       </div>
 
@@ -320,10 +474,9 @@ const AppContent: React.FC = () => {
           onNavigate={handleNavigate}
         />
       )}
-      {/* Subtle Online/Offline Status Indicator */}
       <NetworkStatusIndicator />
-      {/* Built-in Native Support & Academic Assistant */}
       <SupportChatWidget />
+      <CookieConsentBanner hasBottomNav />
     </div>
   );
 };

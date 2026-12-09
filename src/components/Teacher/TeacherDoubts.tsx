@@ -428,7 +428,7 @@ export const TeacherDoubts: React.FC<TeacherDoubtsProps> = ({ initialDetailDoubt
                               href={att.url}
                               download={att.name}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg shrink-0"
                             >
                               <Download className="w-4 h-4" />
@@ -441,7 +441,7 @@ export const TeacherDoubts: React.FC<TeacherDoubtsProps> = ({ initialDetailDoubt
                     {/* Image preview */}
                     {activeDoubt.attachments.filter((a) => a.type === 'image').map((imgAtt, i) => (
                       <div key={i} className="mt-2 rounded-xl overflow-hidden border border-slate-200 max-w-sm">
-                        <img src={imgAtt.url} alt="" referrerPolicy="no-referrer" className="w-full h-auto max-h-60 object-contain bg-slate-900/5" />
+                        <img src={imgAtt.url} alt={imgAtt.name || `${activeDoubt.title || 'Student doubt'} image ${i + 1}`} loading="lazy" referrerPolicy="no-referrer" className="w-full h-auto max-h-60 object-contain bg-slate-900/5" />
                       </div>
                     ))}
                   </div>

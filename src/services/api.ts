@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { OfflineStorageEngine } from './offlineStorage';
 import { generateSmartChatbotReply } from '../utils/smartChatbotEngine';
+import { verifyFacultyPasscodeDigest } from '../utils/security';
 
 const API_BASE = '/api';
 
@@ -255,7 +256,7 @@ export const api = {
       return await handleResponse<{ valid: boolean; academy_name?: string; academy_code?: string; academy_logo?: string; error?: string }>(res);
     } catch (err: any) {
       if (!shouldUseOfflineFallback(err)) throw err;
-      if ((passcode || '').trim() === '@Alok23456') {
+      if (verifyFacultyPasscodeDigest(passcode)) {
         return { valid: true };
       }
       throw new Error('Invalid Faculty Authorization Passcode. Please contact your institution administrator.');

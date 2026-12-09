@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../services/api';
 import { ALL_CLASSES } from '../../constants/academic';
+import { sanitizeHref } from '../../utils/urlValidation';
 import {
   CalendarClock,
   CheckCircle2,
@@ -602,11 +603,11 @@ export const LeaveAndPtmPanel: React.FC<LeaveAndPtmPanelProps> = ({ mode }) => {
                         ) : (
                           <MapPin className="w-3.5 h-3.5 text-indigo-600" />
                         )}
-                        {ptm.mode === 'online' && ptm.meeting_link ? (
+                        {ptm.mode === 'online' && sanitizeHref(ptm.meeting_link) ? (
                           <a
-                            href={ptm.meeting_link}
+                            href={sanitizeHref(ptm.meeting_link)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="text-indigo-600 font-semibold hover:underline truncate"
                           >
                             Join Meeting Link

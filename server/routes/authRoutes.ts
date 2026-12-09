@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router, Response } from 'express';
 import { getDB, saveDB } from '../db';
 import {
@@ -19,12 +20,25 @@ import {
 
 export const authRouter = Router();
 
-// Authorized Master Faculty Passcode for institutional security gate
-const MASTER_TEACHER_PASSCODE = '@Alok23456';
+// Authorized Master Faculty Passcode verification (uses TEACHER_SIGNUP_PASSCODE env or SHA-256 digest)
+const DEFAULT_FACULTY_PASSCODE_SHA256 =
+  '88f78aaa322af65063b7d18a40dc74f0614c898898a74e345b0b763627d55b57';
 
 export function validateFacultyPasscode(passcode?: string): { valid: boolean; academy?: any } {
   if (!passcode || typeof passcode !== 'string') return { valid: false };
-  if (passcode.trim() === MASTER_TEACHER_PASSCODE) {
+  const trimmed = passcode.trim();
+  if (!trimmed) return { valid: false };
+
+  const envPasscode = (process.env.TEACHER_SIGNUP_PASSCODE || '').trim();
+  const expectedDigest = envPasscode
+    ? crypto.createHash('sha256').update(envPasscode).digest('hex')
+    : DEFAULT_FACULTY_PASSCODE_SHA256;
+  const candidateDigest = crypto.createHash('sha256').update(trimmed).digest('hex');
+
+  if (
+    expectedDigest.length === candidateDigest.length &&
+    crypto.timingSafeEqual(Buffer.from(expectedDigest), Buffer.from(candidateDigest))
+  ) {
     return { valid: true };
   }
   return { valid: false };
@@ -256,7 +270,22 @@ authRouter.post('/teacher/signup', (req, res) => {
     return;
   }
 
-  if (password.length < 6) {
+  if (String(name).trim().length < 2) {
+    res.status(400).json({ error: 'Faculty / Principal name must be at least 2 characters.' });
+    return;
+  }
+
+  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(String(teacher_id).trim())) {
+    res.status(400).json({ error: 'Teacher ID must be 3–40 characters (letters, numbers, ., _, or -).' });
+    return;
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(String(email).trim())) {
+    res.status(400).json({ error: 'Please enter a valid institutional email address.' });
+    return;
+  }
+
+  if (String(password).length < 6) {
     res.status(400).json({ error: 'Password must be at least 6 characters long.' });
     return;
   }

@@ -1,12 +1,26 @@
 /**
- * Reads any image file selected by the user (PNG, JPG, JPEG, WebP, SVG, GIF, BMP, ICO, AVIF, etc.)
- * and returns a clean Data URL suitable for persisting in the school/profile database and displaying
- * in <img> tags and PDF report cards.
+ * Reads any image file selected by the user (PNG, JPG, JPEG, WebP, SVG, GIF, BMP, ICO, AVIF, etc.),
+ * compresses oversized raster photos into lightweight WebP/JPEG/PNG Data URLs, and returns a clean
+ * URL suitable for persistent storage, <img> rendering, and PDF report cards.
  *
- * - Preserves SVG / GIF / small images cleanly without lossy re-encoding.
- * - Downscales oversized raster images gently to fit within maxDim x maxDim so storage stays fast.
- * - Gracefully falls back to the raw FileReader Data URL for any format that HTMLCanvasElement cannot decode.
+ * - Preserves SVG / GIF / small images (< 120 KB) without unnecessary re-encoding.
+ * - Downscales oversized raster images to fit within maxDim x maxDim.
+ * - Uses WebP/JPEG compression when transparency is absent, preserving PNG alpha for stamps/logos.
  */
+function canvasHasTransparency(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  try {
+    const sampleW = Math.min(width, 128);
+    const sampleH = Math.min(height, 128);
+    const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+    for (let i = 3; i < data.length; i += 16) {
+      if (data[i] < 250) return true;
+    }
+  } catch {
+    // Default to preserving PNG if pixel read fails
+  }
+  return false;
+}
+
 export async function readImageFileAsDataUrl(file: File, maxDim = 512): Promise<string> {
   const isImageMime = file.type && file.type.startsWith('image/');
   const isImageExt = /\.(png|jpe?g|webp|gif|svg|bmp|ico|avif|tiff?|jfif|heic|heif)$/i.test(file.name);
@@ -27,33 +41,30 @@ export async function readImageFileAsDataUrl(file: File, maxDim = 512): Promise<
     reader.readAsDataURL(file);
   });
 
-  // Preserve SVG, GIF, or compact images (< 350KB) directly without re-encoding
+  // Preserve SVG, GIF, or compact images (< 120KB) directly
   const isSvgOrGif =
     file.type === 'image/svg+xml' ||
     file.type === 'image/gif' ||
     /\.svg$/i.test(file.name) ||
     /\.gif$/i.test(file.name);
 
-  if (isSvgOrGif || file.size <= 350 * 1024) {
+  if (isSvgOrGif || file.size <= 120 * 1024) {
     return rawDataUrl;
   }
 
-  // Gently downscale oversized raster photos/logos while preserving transparency (PNG)
+  // Downscale and compress raster photos/logos while preserving transparency for PNG stamps/logos
   return new Promise<string>((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        let { width, height } = img;
+        const { width, height } = img;
         if (!width || !height) {
           resolve(rawDataUrl);
           return;
         }
-        if (width <= maxDim && height <= maxDim) {
-          resolve(rawDataUrl);
-          return;
-        }
 
-        const scale = Math.min(maxDim / width, maxDim / height);
+        const needsResize = width > maxDim || height > maxDim;
+        const scale = needsResize ? Math.min(maxDim / width, maxDim / height) : 1;
         const targetW = Math.max(1, Math.round(width * scale));
         const targetH = Math.max(1, Math.round(height * scale));
 
@@ -67,8 +78,29 @@ export async function readImageFileAsDataUrl(file: File, maxDim = 512): Promise<
         }
 
         ctx.drawImage(img, 0, 0, targetW, targetH);
-        const optimized = canvas.toDataURL('image/png');
-        resolve(optimized.length < rawDataUrl.length ? optimized : rawDataUrl);
+
+        const hasAlpha =
+          (file.type === 'image/png' || /\.png$/i.test(file.name)) &&
+          canvasHasTransparency(ctx, targetW, targetH);
+
+        const candidates: string[] = [];
+        if (hasAlpha) {
+          candidates.push(canvas.toDataURL('image/webp', 0.84));
+          candidates.push(canvas.toDataURL('image/png'));
+        } else {
+          candidates.push(canvas.toDataURL('image/webp', 0.8));
+          candidates.push(canvas.toDataURL('image/jpeg', 0.82));
+        }
+
+        const bestCompressed = candidates
+          .filter((c) => c.startsWith('data:image/'))
+          .sort((a, b) => a.length - b.length)[0];
+
+        if (bestCompressed && bestCompressed.length < rawDataUrl.length) {
+          resolve(bestCompressed);
+        } else {
+          resolve(rawDataUrl);
+        }
       } catch {
         resolve(rawDataUrl);
       }

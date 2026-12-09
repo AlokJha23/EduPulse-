@@ -9,6 +9,12 @@ import { studentRouter } from './server/routes/studentRoutes';
 import { commonRouter } from './server/routes/commonRoutes';
 import { chatbotRouter } from './server/routes/chatbotRoutes';
 import { superAdminRouter } from './server/routes/superAdminRoutes';
+import {
+  injectRouteSeoIntoHtml,
+  renderRobotsTxt,
+  renderSitemapXml,
+  resolveRequestOrigin,
+} from './server/seoMiddleware';
 
 dotenv.config();
 
@@ -23,6 +29,7 @@ process.on('uncaughtException', (err) => {
 async function startServer() {
   const app = express();
   const PORT = 3000;
+  app.set('trust proxy', 1);
 
   // Initialize and seed database safely
   try {
@@ -31,8 +38,30 @@ async function startServer() {
     console.error('Database initialization warning:', dbErr);
   }
 
-  // Middleware
+  // Force HTTPS on proxied production hosts (never break local localhost/127.0.0.1) & apply security headers
   app.use((req, res, next) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const hostname = hostHeader.split(':')[0].toLowerCase();
+    const isLocal =
+      !hostname ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '0.0.0.0' ||
+      hostname.endsWith('.local');
+
+    if (forwardedProto === 'http' && !isLocal && req.method === 'GET' && !req.path.startsWith('/api/health')) {
+      res.redirect(301, `https://${hostHeader}${req.originalUrl}`);
+      return;
+    }
+
+    if (forwardedProto === 'https' || req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+
     const origin = req.headers.origin;
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -69,6 +98,24 @@ async function startServer() {
     res.type('text/html; charset=utf-8').send('google-site-verification: googleac5181451dced2dc.html');
   });
 
+  // Public SEO & Social Discovery files (always reflect the active canonical HTTPS origin)
+  app.get(['/sitemap.xml', '/robots.txt'], (req, res) => {
+    const origin = resolveRequestOrigin(req);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    if (req.path === '/sitemap.xml') {
+      res.type('application/xml; charset=utf-8').send(renderSitemapXml(origin));
+      return;
+    }
+    res.type('text/plain; charset=utf-8').send(renderRobotsTxt(origin));
+  });
+
+  // Public CORS & caching on social share images and brand icons for crawlers
+  app.use(['/social-preview.jpg', '/social-teachers.jpg', '/social-students.jpg', '/social-tests.jpg', '/social-notes.jpg', '/social-community.jpg', '/logo.png', '/icon.svg'], (_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    next();
+  });
+
   // API Routes
   app.use('/api/auth', authRouter);
   app.use('/api/chatbot', chatbotRouter);
@@ -94,6 +141,23 @@ async function startServer() {
     res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
   });
 
+  const isHtmlPageRequest = (req: express.Request) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    const p = req.path;
+    if (
+      p.startsWith('/api/') ||
+      p.startsWith('/@') ||
+      p.startsWith('/src/') ||
+      p.startsWith('/node_modules/')
+    ) {
+      return false;
+    }
+    // Skip asset files with extensions other than .html
+    const ext = path.extname(p).toLowerCase();
+    if (ext && ext !== '.html') return false;
+    return true;
+  };
+
   // Vite integration in dev, Static serving in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -101,6 +165,32 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.use(async (req, res, next) => {
+      if (!isHtmlPageRequest(req)) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawTemplate = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const { html, statusCode } = injectRouteSeoIntoHtml(transformed, req);
+        res.status(statusCode).set({
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.send(html);
+        }
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'))
@@ -109,6 +199,7 @@ async function startServer() {
 
     app.use(
       express.static(distPath, {
+        index: false,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -116,11 +207,20 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
       const indexPath = path.join(distPath, 'index.html');
       if (fs.existsSync(indexPath)) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.sendFile(indexPath);
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const { html, statusCode } = injectRouteSeoIntoHtml(rawHtml, req);
+        res.status(statusCode).set({
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.send(html);
+        }
       } else {
         res.status(200).send('Academiq application is starting. Please refresh in a moment.');
       }

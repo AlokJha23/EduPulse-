@@ -320,7 +320,7 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
                                       href={sub.file_url}
                                       download={sub.file_name || 'homework_attachment'}
                                       target="_blank"
-                                      rel="noreferrer"
+                                      rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
                                     >
                                       <Download className="w-3 h-3" />
@@ -401,7 +401,7 @@ export const AssignmentManager: React.FC<AssignmentManagerProps> = ({ initialDet
                     href={gradingSubmission.file_url}
                     download={gradingSubmission.file_name || 'homework_submission'}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
                   >
                     <Download className="w-3.5 h-3.5" />

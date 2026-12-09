@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { Announcement, AnnouncementAttachment } from '../../types';
 import { ALL_CLASSES } from '../../constants/academic';
+import { sanitizeHref } from '../../utils/urlValidation';
 import {
   Megaphone,
   Plus,
@@ -305,10 +306,10 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                       {item.attachments.map((att, idx) => (
                         <a
                           key={idx}
-                          href={att.url}
+                          href={sanitizeHref(att.url)}
                           download={att.name}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-indigo-600 transition-colors"
                         >
                           {att.type === 'image' ? (

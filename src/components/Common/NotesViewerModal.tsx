@@ -16,6 +16,7 @@ import {
   Paperclip,
   ZoomIn,
 } from 'lucide-react';
+import { sanitizeHref } from '../../utils/urlValidation';
 
 interface NotesViewerModalProps {
   material: StudyMaterial | null;
@@ -167,7 +168,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
                     onClick={() => setSelectedPreviewImage(imgUrl)}
                     className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-100 h-40 cursor-pointer"
                   >
-                    <img src={imgUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                    <img src={imgUrl} alt={`${material.title || 'Study note'} diagram ${idx + 1}`} loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                     <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                       <span className="px-3 py-1.5 bg-white/90 rounded-lg text-xs font-semibold text-slate-800 flex items-center gap-1">
                         <ZoomIn className="w-3.5 h-3.5" />
@@ -224,7 +225,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
           )}
 
           {/* External URL or Online Resource Link */}
-          {(material.external_url || (material.file_url && (material.file_url.startsWith('http://') || material.file_url.startsWith('https://')))) && (
+          {sanitizeHref(material.external_url || material.file_url) && (
             <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 overflow-hidden">
                 <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -239,7 +240,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
               </div>
 
               <a
-                href={material.external_url || material.file_url}
+                href={sanitizeHref(material.external_url || material.file_url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-colors shrink-0 shadow-xs"
@@ -301,7 +302,7 @@ export const NotesViewerModal: React.FC<NotesViewerModalProps> = ({
           onClick={() => setSelectedPreviewImage(null)}
         >
           <div className="max-w-4xl max-h-[90vh] relative">
-            <img src={selectedPreviewImage} alt="" referrerPolicy="no-referrer" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
+            <img src={selectedPreviewImage} alt={`Full preview of ${material.title || 'study diagram'}`} referrerPolicy="no-referrer" className="max-w-full max-h-[85vh] object-contain rounded-xl" />
             <button
               type="button"
               onClick={() => setSelectedPreviewImage(null)}

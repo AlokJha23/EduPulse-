@@ -32,13 +32,13 @@
   --color-slate-100: #f3eff4;
   --color-slate-200: #e6dfe8;
   --color-slate-300: #d1c7d5;
-  --color-slate-400: #9b8fa3;
-  --color-slate-500: #72677b;
-  --color-slate-600: #544a5c;
-  --color-slate-700: #3d3445;
-  --color-slate-800: #27202e;
-  --color-slate-900: #18131e;
-  --color-slate-950: #0f0b14;
+  --color-slate-400: #7b7086;
+  --color-slate-500: #5c5167;
+  --color-slate-600: #493f52;
+  --color-slate-700: #362e3e;
+  --color-slate-800: #241d2b;
+  --color-slate-900: #16111c;
+  --color-slate-950: #0d0912;
 }
 
 @layer base {
@@ -59,8 +59,9 @@
   body {
     font-family: var(--font-sans);
     min-height: 100%;
-    color: #18131e;
+    color: #16111c;
     background-color: #f6f2f5;
+    overflow-x: hidden;
   }
 
   h1, h2, h3, h4 {
@@ -71,6 +72,21 @@
   table td,
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  ::placeholder {
+    color: #655970;
+    opacity: 1;
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #8e3862;
+    outline-offset: 2px;
+  }
+
+  .glass-ambient-dark .text-slate-400,
+  .glass-dark .text-slate-400 {
+    color: #cfc5d8;
   }
 }
 

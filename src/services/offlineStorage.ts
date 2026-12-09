@@ -25,6 +25,7 @@ import {
 import { generateSmartQuestionsOffline } from '../utils/smartQuestionGenerator';
 import { ALL_SCHOOL_FEATURE_KEYS } from '../utils/featureFlags';
 import { computePlatformHealthRadar } from '../utils/healthRadarEngine';
+import { verifyFacultyPasscodeDigest } from '../utils/security';
 
 const STORAGE_KEY = 'edupulse_db_clean_v6';
 const IDB_NAME = 'academiq_persistent_db_v1';
@@ -478,7 +479,7 @@ export const OfflineStorageEngine = {
   },
 
   teacherSignup(payload: any) {
-    if ((payload.faculty_passcode || '').trim() !== '@Alok23456') {
+    if (!verifyFacultyPasscodeDigest(payload.faculty_passcode)) {
       throw new Error('Access Denied: Valid Faculty Security Passcode is required to register a Teacher account.');
     }
 
