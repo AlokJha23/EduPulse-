@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessagesSquare,
-  ShieldCheck,
   Search,
   Plus,
   Paperclip,
@@ -24,9 +23,7 @@ import {
   Eye,
   X,
   Send,
-  Sparkles,
   BookOpen,
-  School,
   RefreshCw,
   LayoutList,
   MessageSquareText,
@@ -51,43 +48,22 @@ interface StudentCommunityHubProps {
   lockSchool?: boolean;
 }
 
-const CATEGORY_META: Record<
-  CommunityCategory,
-  { label: string; badgeClass: string }
-> = {
-  notes_share: {
-    label: 'Notes Share',
-    badgeClass: 'bg-emerald-500/15 text-emerald-800 border-emerald-300/60',
-  },
-  doubt_help: {
-    label: 'Doubt Help',
-    badgeClass: 'bg-indigo-500/15 text-indigo-900 border-indigo-300/60',
-  },
-  school_talk: {
-    label: 'School Talk',
-    badgeClass: 'bg-amber-500/15 text-amber-900 border-amber-300/60',
-  },
-  homework: {
-    label: 'Homework',
-    badgeClass: 'bg-rose-500/15 text-rose-800 border-rose-300/60',
-  },
-  exam_prep: {
-    label: 'Exam Prep',
-    badgeClass: 'bg-purple-500/15 text-purple-900 border-purple-300/60',
-  },
+const CATEGORY_LABELS: Record<CommunityCategory, string> = {
+  notes_share: 'Notes Share',
+  doubt_help: 'Doubt Help',
+  school_talk: 'School Talk',
+  homework: 'Homework',
+  exam_prep: 'Exam Prep',
 };
 
-const QUICK_FILTERS = [
-  { id: 'all', label: 'All Posts' },
+const QUICK_TABS = [
+  { id: 'all', label: 'All' },
+  { id: 'files', label: 'Files & Photos' },
   { id: 'pinned', label: 'Pinned' },
-  { id: 'photos', label: 'Photos' },
-  { id: 'docs', label: 'PDFs & Docs' },
-  { id: 'polls', label: 'Polls' },
-  { id: 'solved', label: 'Solved' },
   { id: 'saved', label: 'Saved' },
 ] as const;
 
-type QuickFilterId = (typeof QUICK_FILTERS)[number]['id'];
+type QuickTabId = (typeof QUICK_TABS)[number]['id'];
 
 function canonicalClassMatch(val?: string | null): string {
   const s = typeof val === 'string' ? val.trim().toLowerCase().replace(/\s+/g, ' ') : '';
@@ -107,7 +83,7 @@ function formatRelativeTime(iso?: string): string {
     if (hrs < 24) return `${hrs}h ago`;
     const days = Math.floor(hrs / 24);
     if (days < 7) return `${days}d ago`;
-    return new Date(iso).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+    return new Date(iso).toLocaleDateString([], { day: '2-digit', month: 'short' });
   } catch {
     return iso;
   }
@@ -137,7 +113,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     mode === 'student' ? studentAutoClass : 'all'
   );
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [quickFilter, setQuickFilter] = useState<QuickFilterId>('all');
+  const [quickTab, setQuickTab] = useState<QuickTabId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [layoutMode, setLayoutMode] = useState<'community' | 'chat'>('community');
 
@@ -146,13 +122,13 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Quick Chat Bar state (instant 1-click chat + attachments)
-  const [quickChatText, setQuickChatText] = useState('');
-  const [quickChatAtts, setQuickChatAtts] = useState<CommunityAttachment[]>([]);
-  const [sendingQuickChat, setSendingQuickChat] = useState(false);
-  const quickFileInputRef = useRef<HTMLInputElement | null>(null);
+  // Instant Quick Message / File Composer
+  const [quickText, setQuickText] = useState('');
+  const [quickAtts, setQuickAtts] = useState<CommunityAttachment[]>([]);
+  const [sendingQuick, setSendingQuick] = useState(false);
+  const quickFileRef = useRef<HTMLInputElement | null>(null);
 
-  // Full Post Composer state
+  // Full Study Post / Poll Modal
   const [showComposer, setShowComposer] = useState(false);
   const [composeClass, setComposeClass] = useState<string>(
     mode === 'student' ? studentAutoClass : 'General'
@@ -173,13 +149,13 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
   const [readingFiles, setReadingFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Expanded reply threads & per-post reply inputs
+  // Reply state
   const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyAttachments, setReplyAttachments] = useState<Record<string, CommunityAttachment[]>>({});
   const [submittingReplyId, setSubmittingReplyId] = useState<string | null>(null);
 
-  // Saved bookmarks stored locally
+  // Saved bookmarks
   const bookmarkKey = `academiq_community_saved_${currentActorId}`;
   const [savedIds, setSavedIds] = useState<string[]>(() => {
     try {
@@ -190,13 +166,13 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     }
   });
 
-  // Preview modals (Lightbox for Photos, Inline Reader for PDFs)
+  // Preview modals
   const [previewImage, setPreviewImage] = useState<CommunityAttachment | null>(null);
   const [previewPdf, setPreviewPdf] = useState<CommunityAttachment | null>(null);
 
   const showToastMsg = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3200);
+    setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3000);
   };
 
   useEffect(() => {
@@ -238,7 +214,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         setPosts(res.posts || []);
       }
     } catch (err: any) {
-      setError(err?.message || 'Unable to load community posts.');
+      setError(err?.message || 'Unable to load class community.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -249,7 +225,6 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     void loadFeed();
   }, [mode, initialSchoolId]);
 
-  // Keep student strictly locked to their auto-detected class
   useEffect(() => {
     if (mode === 'student' && student?.class_name?.trim()) {
       const auto = student.class_name.trim();
@@ -259,7 +234,6 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     }
   }, [mode, student?.class_name]);
 
-  // For teachers/admin, sync composeClass when picking a specific class room
   useEffect(() => {
     if (mode !== 'student' && selectedClassRoom !== 'all') {
       setComposeClass(selectedClassRoom);
@@ -278,86 +252,59 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     });
   };
 
-  const handleSelectComposerFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+  const handleSelectFiles = async (
+    filesInput: FileList | null,
+    target: 'quick' | 'composer' | string
+  ) => {
+    const files = filesInput ? Array.from(filesInput) : [];
     if (files.length === 0) return;
     setReadingFiles(true);
     setError(null);
     try {
       const parsed: CommunityAttachment[] = [];
-      for (const file of files.slice(0, 6)) {
-        const att = await readCommunityAttachmentFile(file);
-        parsed.push(att);
+      for (const f of files.slice(0, 6)) {
+        parsed.push(await readCommunityAttachmentFile(f));
       }
-      setComposeAttachments((prev) => [...prev, ...parsed].slice(0, 8));
+      if (target === 'quick') {
+        setQuickAtts((prev) => [...prev, ...parsed].slice(0, 5));
+      } else if (target === 'composer') {
+        setComposeAttachments((prev) => [...prev, ...parsed].slice(0, 8));
+      } else {
+        setReplyAttachments((prev) => ({
+          ...prev,
+          [target]: [...(prev[target] || []), ...parsed].slice(0, 4),
+        }));
+      }
     } catch (err: any) {
       setError(err?.message || 'Could not attach selected file.');
     } finally {
       setReadingFiles(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleSelectQuickChatFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) return;
-    setError(null);
-    try {
-      const parsed: CommunityAttachment[] = [];
-      for (const file of files.slice(0, 4)) {
-        const att = await readCommunityAttachmentFile(file);
-        parsed.push(att);
-      }
-      setQuickChatAtts((prev) => [...prev, ...parsed].slice(0, 5));
-    } catch (err: any) {
-      setError(err?.message || 'Could not attach selected file.');
-    } finally {
-      if (quickFileInputRef.current) quickFileInputRef.current.value = '';
-    }
-  };
-
-  const handleSelectReplyFiles = async (postId: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) return;
-    setError(null);
-    try {
-      const parsed: CommunityAttachment[] = [];
-      for (const file of files.slice(0, 3)) {
-        const att = await readCommunityAttachmentFile(file);
-        parsed.push(att);
-      }
-      setReplyAttachments((prev) => ({
-        ...prev,
-        [postId]: [...(prev[postId] || []), ...parsed].slice(0, 4),
-      }));
-    } catch (err: any) {
-      setError(err?.message || 'Failed to read reply attachment.');
-    } finally {
-      e.target.value = '';
     }
   };
 
   const handleAddExternalLink = () => {
-    const trimmedUrl = linkUrl.trim();
-    if (!trimmedUrl) return;
-    const normalizedUrl = /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
-    const newAtt: CommunityAttachment = {
-      id: `lnk-${Date.now()}`,
-      type: 'link',
-      name: linkTitle.trim() || normalizedUrl,
-      url: normalizedUrl,
-      size: 'External Link',
-    };
-    setComposeAttachments((prev) => [...prev, newAtt]);
+    const trimmed = linkUrl.trim();
+    if (!trimmed) return;
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    setComposeAttachments((prev) => [
+      ...prev,
+      {
+        id: `lnk-${Date.now()}`,
+        type: 'link',
+        name: linkTitle.trim() || normalized,
+        url: normalized,
+        size: 'Link',
+      },
+    ]);
     setLinkTitle('');
     setLinkUrl('');
     setShowLinkInput(false);
   };
 
-  const handleSendQuickChat = async (e: React.FormEvent) => {
+  const handleSendQuickMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    const text = quickChatText.trim();
-    if (!text && quickChatAtts.length === 0) return;
+    const text = quickText.trim();
+    if (!text && quickAtts.length === 0) return;
 
     const targetSchoolId =
       mode === 'admin'
@@ -367,7 +314,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         : undefined;
 
     if (mode === 'admin' && !targetSchoolId) {
-      setError('Select a school above to send a chat message.');
+      setError('Select a school first to send a message.');
       return;
     }
 
@@ -378,7 +325,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         ? selectedClassRoom
         : 'General';
 
-    setSendingQuickChat(true);
+    setSendingQuick(true);
     setError(null);
     try {
       const payload = {
@@ -387,7 +334,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         category: 'school_talk' as CommunityCategory,
         title: '',
         content: text,
-        attachments: quickChatAtts,
+        attachments: quickAtts,
       };
       const created =
         mode === 'admin'
@@ -395,21 +342,25 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
           : mode === 'teacher'
           ? await api.teacher.createCommunityPost(payload)
           : await api.student.createCommunityPost(payload);
-
       setPosts((prev) => [created, ...prev]);
-      setQuickChatText('');
-      setQuickChatAtts([]);
+      setQuickText('');
+      setQuickAtts([]);
     } catch (err: any) {
       setError(err?.message || 'Failed to send message.');
     } finally {
-      setSendingQuickChat(false);
+      setSendingQuick(false);
     }
   };
 
   const handlePublishPost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!composeTitle.trim() && !composeContent.trim() && composeAttachments.length === 0 && !showPollBuilder) {
-      setError('Please write a message, attach a photo/PDF/file, or add a study poll.');
+    if (
+      !composeTitle.trim() &&
+      !composeContent.trim() &&
+      composeAttachments.length === 0 &&
+      !showPollBuilder
+    ) {
+      setError('Please write a message, attach a file, or add a poll.');
       return;
     }
 
@@ -421,7 +372,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         : undefined;
 
     if (mode === 'admin' && !effectiveAdminSchool) {
-      setError('Please choose which school this post belongs to.');
+      setError('Please select a school.');
       return;
     }
 
@@ -445,7 +396,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         academy_id: effectiveAdminSchool,
         class_name: mode === 'student' ? detectedClass : composeClass || 'General',
         category: composeCategory,
-        title: composeTitle.trim() || CATEGORY_META[composeCategory].label,
+        title: composeTitle.trim() || CATEGORY_LABELS[composeCategory],
         content: composeContent.trim(),
         attachments: composeAttachments,
         poll: pollPayload,
@@ -468,7 +419,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
       setPollQuestion('');
       setPollOptions(['', '']);
       setShowComposer(false);
-      showToastMsg(`Posted to ${payload.class_name}!`);
+      showToastMsg(`Posted to ${payload.class_name}.`);
     } catch (err: any) {
       setError(err?.message || 'Failed to publish post.');
     } finally {
@@ -518,7 +469,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         prev.map((p) => (p.id === postId ? { ...p, helpful_by: res.helpful_by || [] } : p))
       );
     } catch (err: any) {
-      setError(err?.message || 'Failed to update helpful reaction.');
+      setError(err?.message || 'Failed to update helpful count.');
     }
   };
 
@@ -529,9 +480,7 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         mode === 'teacher'
           ? await api.teacher.voteCommunityPoll(postId, optionId)
           : await api.student.voteCommunityPoll(postId, optionId);
-      setPosts((prev) =>
-        prev.map((p) => (p.id === postId ? { ...p, poll: res.poll } : p))
-      );
+      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, poll: res.poll } : p)));
     } catch (err: any) {
       setError(err?.message || 'Failed to record vote.');
     }
@@ -554,9 +503,9 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
             return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
           })
       );
-      showToastMsg('Post moderation updated.');
+      showToastMsg('Updated post status.');
     } catch (err: any) {
-      setError(err?.message || 'Moderation action failed.');
+      setError(err?.message || 'Moderation failed.');
     }
   };
 
@@ -578,90 +527,33 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
       if (mode === 'admin') await api.superAdmin.deleteCommunityReply(postId, replyId);
       else if (mode === 'teacher') await api.teacher.deleteCommunityReply(postId, replyId);
       else return;
-
       setPosts((prev) =>
         prev.map((p) =>
           p.id === postId ? { ...p, replies: (p.replies || []).filter((r) => r.id !== replyId) } : p
         )
       );
-      showToastMsg('Reply deleted.');
     } catch (err: any) {
       setError(err?.message || 'Failed to delete reply.');
     }
   };
 
-  const handleExportModerationLog = () => {
-    const lines = [
-      `ACADEMIQ CLASS CHAT & COMMUNITY EXPORT`,
-      `Exported At: ${new Date().toLocaleString()}`,
-      `Total Messages/Posts Shown: ${filteredPosts.length}`,
-      '====================================================',
-      '',
-    ];
-    filteredPosts.forEach((p, idx) => {
-      lines.push(
-        `#${idx + 1} [${p.academy_name} • ${p.class_name}] (${CATEGORY_META[p.category]?.label || p.category})`,
-        ...(p.title ? [`Title: ${p.title}`] : []),
-        `By: ${p.author_name} (${p.author_role}${p.author_class ? ` • ${p.author_class}` : ''}) at ${new Date(p.created_at).toLocaleString()}`,
-        `Message: ${p.content || '(No text)'}`,
-        `Attachments: ${(p.attachments || []).map((a) => `${a.name} (${a.type})`).join(', ') || 'None'}`,
-        `Replies (${p.replies?.length || 0}):`,
-        ...(p.replies || []).map((r) => `  - ${r.author_name} (${r.author_role}): ${r.content}`),
-        '----------------------------------------------------',
-        ''
-      );
-    });
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `class-community-log-${new Date().toISOString().slice(0, 10)}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const classPostCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: 0 };
-    posts.forEach((p) => {
-      if (mode === 'admin' && selectedSchoolId !== 'all' && p.academy_id !== selectedSchoolId) return;
-      counts.all += 1;
-      const cls = p.class_name || 'General';
-      counts[cls] = (counts[cls] || 0) + 1;
-    });
-    return counts;
-  }, [posts, mode, selectedSchoolId]);
-
   const filteredPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((p) => {
       if (mode === 'admin' && selectedSchoolId !== 'all' && p.academy_id !== selectedSchoolId) return false;
-
       if (mode === 'student') {
-        if (canonicalClassMatch(p.class_name) !== canonicalClassMatch(detectedClass)) {
-          return false;
-        }
+        if (canonicalClassMatch(p.class_name) !== canonicalClassMatch(detectedClass)) return false;
       } else if (
         selectedClassRoom !== 'all' &&
         canonicalClassMatch(p.class_name) !== canonicalClassMatch(selectedClassRoom)
       ) {
         return false;
       }
-
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
 
-      if (quickFilter === 'pinned' && !p.is_pinned) return false;
-      if (quickFilter === 'photos' && !(p.attachments || []).some((a) => a.type === 'image')) return false;
-      if (
-        quickFilter === 'docs' &&
-        !(p.attachments || []).some((a) => ['pdf', 'doc', 'slides', 'spreadsheet', 'text'].includes(a.type))
-      ) {
-        return false;
-      }
-      if (quickFilter === 'polls' && !p.poll) return false;
-      if (quickFilter === 'solved' && !p.is_solved) return false;
-      if (quickFilter === 'saved' && !savedIds.includes(p.id)) return false;
+      if (quickTab === 'pinned' && !p.is_pinned) return false;
+      if (quickTab === 'files' && (!p.attachments || p.attachments.length === 0)) return false;
+      if (quickTab === 'saved' && !savedIds.includes(p.id)) return false;
 
       if (!q) return true;
       return (
@@ -669,21 +561,10 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
         (p.content || '').toLowerCase().includes(q) ||
         (p.author_name || '').toLowerCase().includes(q) ||
         (p.class_name || '').toLowerCase().includes(q) ||
-        (p.academy_name || '').toLowerCase().includes(q) ||
         (p.attachments || []).some((a) => (a.name || '').toLowerCase().includes(q))
       );
     });
-  }, [
-    posts,
-    mode,
-    detectedClass,
-    selectedSchoolId,
-    selectedClassRoom,
-    selectedCategory,
-    quickFilter,
-    savedIds,
-    searchQuery,
-  ]);
+  }, [posts, mode, detectedClass, selectedSchoolId, selectedClassRoom, selectedCategory, quickTab, savedIds, searchQuery]);
 
   const chatSortedPosts = useMemo(() => {
     return [...filteredPosts].sort(
@@ -691,849 +572,682 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
     );
   }, [filteredPosts]);
 
-  const renderAttachmentBadge = (att: CommunityAttachment, compact = false) => {
+  const renderAttachment = (att: CommunityAttachment, compact = false) => {
     if (att.type === 'image' && att.dataUrl) {
       return (
         <div
           key={att.id}
-          className={`group relative overflow-hidden rounded-2xl border border-white/60 bg-white/60 shadow-xs ${
-            compact ? 'w-32 h-24' : 'h-48 w-full'
+          className={`group relative overflow-hidden rounded-xl border border-white/60 bg-white/60 ${
+            compact ? 'w-36 h-24' : 'h-48 w-full'
           }`}
         >
           <img
             src={att.dataUrl}
             alt={att.name}
             onClick={() => setPreviewImage(att)}
-            className="w-full h-full object-cover cursor-pointer transition-transform duration-200 group-hover:scale-105"
+            className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-200"
           />
-          <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-slate-950/75 to-transparent flex items-center justify-between gap-2 text-white">
-            <span className="text-[10px] font-medium truncate">{att.name}</span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                downloadCommunityAttachment(att);
-              }}
-              className="p-1 rounded-lg bg-white/20 hover:bg-white/35 transition-colors"
-              title="Download Photo"
-            >
-              <Download className="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              downloadCommunityAttachment(att);
+            }}
+            className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/80"
+            title="Download photo"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
         </div>
       );
     }
 
     if (att.type === 'audio' && att.dataUrl) {
       return (
-        <div
-          key={att.id}
-          className="rounded-2xl bg-white/75 border border-rose-200/70 p-3 flex flex-col gap-2"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                <Music className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="font-semibold text-slate-900 truncate">{att.name}</p>
-                <p className="text-[10px] text-slate-500">Voice / Audio • {att.size || 'Audio'}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => downloadCommunityAttachment(att)}
-              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-              title="Download Audio"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
+        <div key={att.id} className="rounded-xl bg-white/75 border border-white/70 p-2.5 flex items-center gap-2.5">
+          <Music className="w-4 h-4 text-rose-700 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-slate-900 truncate">{att.name}</p>
+            <audio controls src={att.dataUrl} className="w-full h-7 mt-1" />
           </div>
-          <audio controls src={att.dataUrl} className="w-full h-8" />
+          <button
+            type="button"
+            onClick={() => downloadCommunityAttachment(att)}
+            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
+            title="Download audio"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
         </div>
       );
     }
 
-    if (att.type === 'link') {
-      const safeLink = sanitizeHref(att.url);
-      if (!safeLink) return null;
+    if (att.type === 'link' && att.url) {
+      const safeHref = sanitizeHref(att.url);
+      if (!safeHref) return null;
       return (
         <a
           key={att.id}
-          href={safeLink}
+          href={safeHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-indigo-50/70 hover:bg-indigo-100/70 border border-indigo-200/70 text-xs transition-colors"
+          className="rounded-xl bg-white/75 border border-white/70 px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white transition"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link2 className="w-4 h-4 text-indigo-700 shrink-0" />
-            <div className="min-w-0">
-              <p className="font-semibold text-indigo-950 truncate">{att.name}</p>
-              <p className="text-[10px] text-indigo-700/80 truncate">{safeLink}</p>
-            </div>
-          </div>
-          <span className="text-[10px] font-bold text-indigo-800 shrink-0">Open Link</span>
+          <span className="flex items-center gap-2 font-semibold text-indigo-800 truncate">
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{att.name}</span>
+          </span>
+          <span className="text-[10px] text-slate-500 shrink-0">Open ↗</span>
         </a>
       );
     }
 
-    const Icon =
-      att.type === 'spreadsheet'
-        ? FileSpreadsheet
-        : att.type === 'slides'
-        ? Presentation
-        : FileText;
-
-    const iconBg =
-      att.type === 'pdf'
-        ? 'bg-rose-100 text-rose-700'
-        : att.type === 'doc'
-        ? 'bg-indigo-100 text-indigo-800'
-        : att.type === 'slides'
-        ? 'bg-amber-100 text-amber-800'
-        : att.type === 'spreadsheet'
-        ? 'bg-emerald-100 text-emerald-700'
-        : 'bg-slate-100 text-slate-700';
-
+    const isPdf = att.type === 'pdf';
     return (
       <div
         key={att.id}
-        className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/80 text-xs"
+        className="rounded-xl bg-white/75 border border-white/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${iconBg}`}>
-            <Icon className="w-4 h-4" />
-          </div>
+        <div className="flex items-center gap-2 min-w-0">
+          {att.type === 'spreadsheet' ? (
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+          ) : att.type === 'slides' ? (
+            <Presentation className="w-4 h-4 text-amber-700 shrink-0" />
+          ) : (
+            <FileText className={`w-4 h-4 shrink-0 ${isPdf ? 'text-rose-700' : 'text-indigo-700'}`} />
+          )}
           <div className="min-w-0">
             <p className="font-semibold text-slate-900 truncate">{att.name}</p>
             <p className="text-[10px] text-slate-500">
-              {getAttachmentTypeLabel(att.type)} {att.size ? `• ${att.size}` : ''}
+              {getAttachmentTypeLabel(att.type)} {att.size ? `· ${att.size}` : ''}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {att.type === 'pdf' && att.dataUrl && (
+        <div className="flex items-center gap-1 shrink-0">
+          {isPdf && att.dataUrl && (
             <button
               type="button"
               onClick={() => setPreviewPdf(att)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-800 text-white text-[11px] font-semibold hover:bg-indigo-900"
+              className="px-2 py-1 rounded-lg bg-rose-50 text-rose-800 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
             >
-              <Eye className="w-3 h-3" />
-              <span>Preview</span>
+              View
             </button>
           )}
           <button
             type="button"
             onClick={() => downloadCommunityAttachment(att)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold"
+            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            title="Download file"
           >
-            <Download className="w-3 h-3" />
-            <span>Save</span>
+            <Download className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
     );
   };
 
-  return (
-    <div className="space-y-5 animate-in fade-in duration-150">
-      {/* Hero Header */}
-      <div
-        className={`rounded-3xl p-6 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-          mode === 'student' ? 'glass-hero-student' : 'glass-hero-teacher'
-        }`}
-      >
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-md flex items-center justify-center shrink-0">
-            <MessagesSquare className="w-6 h-6 text-amber-200" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-                {mode === 'admin'
-                  ? 'All Schools & Classes Chat Monitor'
-                  : mode === 'teacher'
-                  ? 'All Classes Chat & Community (Faculty Oversight)'
-                  : `${detectedClass} — Student Class Chat & Community`}
-              </h1>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-emerald-200 border border-white/20">
-                {mode === 'student' ? 'Auto-Detected Class' : 'All Classes Visible'}
+  const renderPostCard = (post: CommunityPost) => {
+    const isAuthor = post.author_user_id === currentActorId || post.author_id === currentActorId;
+    const canModerate = mode === 'teacher' || mode === 'admin';
+    const canDelete = canModerate || isAuthor;
+    const hasLikedHelpful = (post.helpful_by || []).includes(currentActorId);
+    const isSaved = savedIds.includes(post.id);
+    const isExpanded = Boolean(expandedPostIds[post.id]) || (post.replies?.length || 0) > 0;
+    const totalPollVotes = post.poll
+      ? post.poll.options.reduce((sum, o) => sum + (o.votes?.length || 0), 0)
+      : 0;
+
+    return (
+      <article key={post.id} className="glass-card rounded-2xl p-4 sm:p-5 border border-white/55 space-y-3">
+        {/* Clean Unboxed Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs text-[var(--theme-text-muted)] flex-wrap">
+              <span className="font-bold text-[var(--theme-text-primary)]">{post.author_name}</span>
+              <span>·</span>
+              <span>
+                {post.author_role === 'ADMIN'
+                  ? 'Admin'
+                  : post.author_role === 'TEACHER'
+                  ? post.author_subject || 'Teacher'
+                  : post.author_class || post.class_name}
               </span>
+              {mode !== 'student' && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold text-[var(--theme-accent)]">{post.class_name}</span>
+                </>
+              )}
+              <span>·</span>
+              <span>{CATEGORY_LABELS[post.category] || 'Discussion'}</span>
+              <span>·</span>
+              <span className="tabular-nums">{formatRelativeTime(post.created_at)}</span>
+              {post.is_pinned && <span className="text-amber-700 font-bold">· Pinned</span>}
+              {post.is_solved && <span className="text-emerald-700 font-bold">· Solved</span>}
+              {post.is_locked && <span className="text-slate-500 font-semibold">· Locked</span>}
             </div>
-            <p className="text-xs text-white/85 mt-1">
-              {mode === 'admin'
-                ? 'Inspect and moderate peer student chats, shared notes, photos & PDFs across every class of every school.'
-                : mode === 'teacher'
-                ? `${academyName} • Switch between any class room to view student chats, share study files, or moderate.`
-                : `${academyName} • Automatically connected to your ${detectedClass} classmates, school teachers & admin.`}
-            </p>
+
+            {post.title && post.title !== CATEGORY_LABELS[post.category] && (
+              <h3 className="text-base font-extrabold text-[var(--theme-text-primary)] mt-1">
+                {post.title}
+              </h3>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => toggleSavePost(post.id)}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                isSaved ? 'text-amber-600 bg-amber-50' : 'text-slate-400 hover:bg-white/60'
+              }`}
+              title="Bookmark"
+            >
+              <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+            </button>
+            {canModerate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleModerate(post.id, { is_pinned: !post.is_pinned })}
+                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                    post.is_pinned ? 'text-amber-700 bg-amber-50' : 'text-slate-400 hover:bg-white/60'
+                  }`}
+                  title={post.is_pinned ? 'Unpin' : 'Pin'}
+                >
+                  <Pin className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModerate(post.id, { is_solved: !post.is_solved })}
+                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                    post.is_solved ? 'text-emerald-700 bg-emerald-50' : 'text-slate-400 hover:bg-white/60'
+                  }`}
+                  title={post.is_solved ? 'Reopen' : 'Mark solved'}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModerate(post.id, { is_locked: !post.is_locked })}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-white/60 transition cursor-pointer"
+                  title={post.is_locked ? 'Unlock' : 'Lock thread'}
+                >
+                  {post.is_locked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                </button>
+              </>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => handleDeletePost(post.id)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                title="Delete post"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* View Mode Toggle: Community Feed vs Live Class Chat */}
-          <div className="inline-flex rounded-xl bg-black/20 p-1 border border-white/15">
+        {/* Message Body */}
+        {post.content && (
+          <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">{post.content}</p>
+        )}
+
+        {/* Attachments */}
+        {post.attachments && post.attachments.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {post.attachments.map((att) => renderAttachment(att))}
+          </div>
+        )}
+
+        {/* Poll */}
+        {post.poll && (
+          <div className="rounded-xl bg-white/65 border border-white/80 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-900">
+              <span className="flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--theme-accent)]" />
+                {post.poll.question}
+              </span>
+              <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                {totalPollVotes} votes
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {post.poll.options.map((opt) => {
+                const count = opt.votes?.length || 0;
+                const pct = totalPollVotes > 0 ? Math.round((count / totalPollVotes) * 100) : 0;
+                const votedByMe = opt.votes?.includes(currentActorId);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={mode === 'admin'}
+                    onClick={() => handleVotePoll(post.id, opt.id)}
+                    className={`w-full relative overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                      votedByMe ? 'border-[var(--theme-accent)] font-bold' : 'border-slate-200 hover:bg-white'
+                    }`}
+                  >
+                    <div
+                      className="absolute inset-y-0 left-0 bg-[var(--theme-accent)]/12"
+                      style={{ width: `${pct}%` }}
+                    />
+                    <div className="relative flex items-center justify-between">
+                      <span>{opt.text}</span>
+                      <span className="tabular-nums text-slate-600">{pct}%</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Footer Actions */}
+        <div className="flex items-center gap-4 pt-2 border-t border-white/50 text-xs">
+          <button
+            type="button"
+            disabled={mode === 'admin'}
+            onClick={() => handleToggleHelpful(post.id)}
+            className={`inline-flex items-center gap-1.5 font-semibold tabular-nums cursor-pointer ${
+              hasLikedHelpful ? 'text-[var(--theme-accent)]' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ThumbsUp className={`w-3.5 h-3.5 ${hasLikedHelpful ? 'fill-current' : ''}`} />
+            <span>Helpful ({post.helpful_by?.length || 0})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExpandedPostIds((prev) => ({ ...prev, [post.id]: !isExpanded }))}
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-600 hover:text-slate-900 tabular-nums cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>Replies ({post.replies?.length || 0})</span>
+          </button>
+        </div>
+
+        {/* Replies Section */}
+        {isExpanded && (
+          <div className="pt-2 space-y-2.5 border-t border-white/40">
+            {(post.replies || []).map((reply) => (
+              <div key={reply.id} className="rounded-xl bg-white/55 px-3.5 py-2.5 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-600">
+                    <strong className="text-slate-900">{reply.author_name}</strong> ·{' '}
+                    {reply.author_role === 'TEACHER'
+                      ? 'Teacher'
+                      : reply.author_role === 'ADMIN'
+                      ? 'Admin'
+                      : reply.author_class || 'Student'}{' '}
+                    · {formatRelativeTime(reply.created_at)}
+                  </div>
+                  {canModerate && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteReply(post.id, reply.id)}
+                      className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      aria-label="Delete reply"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                {reply.content && <p className="text-slate-800 whitespace-pre-wrap">{reply.content}</p>}
+                {reply.attachments && reply.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {reply.attachments.map((att) => renderAttachment(att, true))}
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {!post.is_locked || canModerate ? (
+              <div className="space-y-1.5">
+                {(replyAttachments[post.id] || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(replyAttachments[post.id] || []).map((att) => (
+                      <span
+                        key={att.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white text-[11px] border border-slate-200"
+                      >
+                        {att.name}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyAttachments((prev) => ({
+                              ...prev,
+                              [post.id]: (prev[post.id] || []).filter((x) => x.id !== att.id),
+                            }))
+                          }
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <label className="p-2 rounded-xl glass-input cursor-pointer shrink-0" title="Attach file">
+                    <Paperclip className="w-3.5 h-3.5 text-slate-600" />
+                    <input
+                      type="file"
+                      multiple
+                      onChange={(e) => {
+                        void handleSelectFiles(e.target.files, post.id);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={replyDrafts[post.id] || ''}
+                    onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendReply(post.id);
+                      }
+                    }}
+                    placeholder="Write a helpful reply..."
+                    className="glass-input flex-1 rounded-xl px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={submittingReplyId === post.id}
+                    onClick={() => void handleSendReply(post.id)}
+                    className="btn-theme-primary px-3 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">Replies are locked by faculty.</p>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Header */}
+      <div className="glass-card rounded-2xl p-5 border border-white/55 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--theme-accent)]">
+            <MessagesSquare className="w-4 h-4" />
+            <span>{mode === 'admin' ? 'All Schools & Classes' : academyName}</span>
+            {mode === 'student' && (
+              <>
+                <span>·</span>
+                <span>{detectedClass}</span>
+              </>
+            )}
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--theme-text-primary)]">
+            {mode === 'student' ? `${detectedClass} Peer Community` : 'Class Chat & Student Community'}
+          </h1>
+          <p className="text-xs text-[var(--theme-text-muted)]">
+            Student peer space to help each other with notes, doubts, PDFs &amp; school discussions — visible to teachers &amp; admin.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex rounded-xl bg-white/55 p-1 border border-white/70">
             <button
               type="button"
               onClick={() => setLayoutMode('community')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                layoutMode === 'community' ? 'bg-white text-indigo-950 shadow-xs' : 'text-white/85 hover:text-white'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                layoutMode === 'community' ? 'btn-theme-primary shadow-xs' : 'text-slate-600'
               }`}
             >
               <LayoutList className="w-3.5 h-3.5" />
-              <span>Posts</span>
+              <span>Feed</span>
             </button>
             <button
               type="button"
               onClick={() => setLayoutMode('chat')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                layoutMode === 'chat' ? 'bg-white text-indigo-950 shadow-xs' : 'text-white/85 hover:text-white'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                layoutMode === 'chat' ? 'btn-theme-primary shadow-xs' : 'text-slate-600'
               }`}
             >
               <MessageSquareText className="w-3.5 h-3.5" />
-              <span>Chat View</span>
+              <span>Live Chat</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowComposer(true)}
+            className="btn-theme-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Post / Poll</span>
+          </button>
 
           <button
             type="button"
             onClick={() => void loadFeed(true)}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
+            className="glass-input p-2 rounded-xl text-slate-600 hover:text-slate-900 cursor-pointer"
+            title="Refresh"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
+        </div>
+      </div>
 
-          {mode === 'admin' && (
-            <button
-              type="button"
-              onClick={handleExportModerationLog}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-semibold transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export Log</span>
-            </button>
-          )}
-
+      {/* Feedback Banner */}
+      {(toast || error) && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between ${
+            error
+              ? 'bg-rose-500/10 text-rose-800 border border-rose-500/20'
+              : 'bg-emerald-500/10 text-emerald-800 border border-emerald-500/20'
+          }`}
+        >
+          <span>{error || toast}</span>
           <button
             type="button"
-            onClick={() => setShowComposer((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-indigo-950 font-bold text-xs shadow-md hover:bg-rose-50 transition-colors"
+            onClick={() => {
+              setError(null);
+              setToast(null);
+            }}
           >
-            <Plus className="w-4 h-4" />
-            <span>{showComposer ? 'Close Form' : 'Rich Post / Poll'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Prominent English Guidelines & Visibility Notice */}
-      <div className="glass-card rounded-2xl p-4 border-l-4 border-l-emerald-600 flex items-start gap-3">
-        <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
-          <ShieldCheck className="w-5 h-5" />
-        </div>
-        <div className="space-y-1 text-xs leading-relaxed text-slate-700">
-          <p className="font-bold text-slate-900">
-            Peer Study &amp; Mutual Help Community Guidelines (English)
-          </p>
-          <p>
-            This community is built strictly for students to help each other by sharing handwritten notes, PDFs, homework doubts, exam preparation tips, and positive school discussions inside their own class. To maintain a safe, respectful learning space, <strong>all teachers in this school and platform administrators can view every class room chat and moderate posts</strong>.
-          </p>
-        </div>
-      </div>
-
-      {toast && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{toast}</span>
-        </div>
-      )}
-
-      {error && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center justify-between gap-2">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} className="underline font-semibold">
-            Dismiss
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Rich Post Composer (Notes, Polls, Multi-Format Upload) */}
-      {showComposer && (
-        <form
-          onSubmit={handlePublishPost}
-          className="glass-card rounded-3xl p-5 space-y-4 border border-indigo-200/70"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-700" />
-              <span>
-                Share Study Post {mode === 'student' ? `in ${detectedClass}` : '(Notes, Photos, PDFs, Audio & Polls)'}
-              </span>
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowComposer(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {mode === 'admin' && !lockSchool && (
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Target School
-                </label>
-                <select
-                  value={composeAcademyId}
-                  onChange={(e) => setComposeAcademyId(e.target.value)}
-                  className="glass-input w-full px-3 py-2 rounded-xl text-xs font-medium"
-                >
-                  <option value="">Select School...</option>
-                  {adminSchools.map((s) => (
-                    <option key={s.academy_id} value={s.academy_id}>
-                      {s.academy_name} ({s.academy_code || 'Campus'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Class Room Channel
-              </label>
-              {mode === 'student' ? (
-                <div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50/70">
-                  {detectedClass} (Auto-Detected)
-                </div>
-              ) : (
-                <select
-                  value={composeClass}
-                  onChange={(e) => setComposeClass(e.target.value)}
-                  className="glass-input w-full px-3 py-2 rounded-xl text-xs font-medium"
-                >
-                  {classes.map((cls) => (
-                    <option key={cls} value={cls}>
-                      {cls === 'General' ? 'General (All School)' : cls}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Topic Category
-              </label>
-              <select
-                value={composeCategory}
-                onChange={(e) => setComposeCategory(e.target.value as CommunityCategory)}
-                className="glass-input w-full px-3 py-2 rounded-xl text-xs font-medium"
+      {/* Instant Quick Chat & Multi-Format Attachment Bar */}
+      <form
+        onSubmit={handleSendQuickMessage}
+        className="glass-card rounded-2xl p-3 border border-white/55 space-y-2"
+      >
+        {quickAtts.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-1">
+            {quickAtts.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-xs font-medium border border-slate-200"
               >
-                {Object.entries(CATEGORY_META).map(([key, meta]) => (
-                  <option key={key} value={key}>
-                    {meta.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <span className="truncate max-w-[160px]">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setQuickAtts((prev) => prev.filter((x) => x.id !== att.id))}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
           </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => quickFileRef.current?.click()}
+            className="glass-input p-2.5 rounded-xl text-slate-700 hover:bg-white/80 cursor-pointer shrink-0"
+            title="Attach Photo, PDF, PPT, Word, Excel or Audio"
+          >
+            <Paperclip className="w-4 h-4" />
+          </button>
+          <input
+            ref={quickFileRef}
+            type="file"
+            multiple
+            accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,audio/*"
+            onChange={(e) => {
+              void handleSelectFiles(e.target.files, 'quick');
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
 
           <input
             type="text"
-            value={composeTitle}
-            onChange={(e) => setComposeTitle(e.target.value)}
-            placeholder="Short title (e.g., Chapter 4 Physics Formula Sheet / Maths Doubt Q12)"
-            className="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold"
+            value={quickText}
+            onChange={(e) => setQuickText(e.target.value)}
+            placeholder={
+              mode === 'student'
+                ? `Message ${detectedClass} classmates or share notes/PDFs...`
+                : `Message ${selectedClassRoom === 'all' ? 'General' : selectedClassRoom} room...`
+            }
+            className="glass-input flex-1 rounded-xl px-3.5 py-2.5 text-sm"
           />
 
-          <textarea
-            rows={3}
-            value={composeContent}
-            onChange={(e) => setComposeContent(e.target.value)}
-            placeholder="Write your study note, question, or helpful message for classmates..."
-            className="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs leading-relaxed"
-          />
+          <button
+            type="submit"
+            disabled={sendingQuick || (!quickText.trim() && quickAtts.length === 0)}
+            className="btn-theme-primary px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{sendingQuick ? 'Sending...' : 'Send'}</span>
+          </button>
+        </div>
+      </form>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.mp3,.wav,.m4a,.ogg"
-              onChange={handleSelectComposerFiles}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={readingFiles}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-800"
-            >
-              <Paperclip className="w-3.5 h-3.5 text-indigo-700" />
-              <span>{readingFiles ? 'Reading Files...' : 'Upload Photo / PDF / Docs / Audio'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowLinkInput((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-800"
-            >
-              <Link2 className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Attach Link</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowPollBuilder((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold ${
-                showPollBuilder
-                  ? 'bg-indigo-800 text-white border-indigo-800'
-                  : 'bg-white/80 hover:bg-white border-slate-200 text-slate-800'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{showPollBuilder ? 'Remove Poll' : 'Add Study Poll'}</span>
-            </button>
-
-            {(mode === 'teacher' || mode === 'admin') && (
-              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200 text-xs font-semibold text-amber-900 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={composePin}
-                  onChange={(e) => setComposePin(e.target.checked)}
-                  className="rounded border-amber-400"
-                />
-                <span>Pin to top of class room</span>
-              </label>
-            )}
-          </div>
-
-          {showLinkInput && (
-            <div className="p-3 rounded-2xl bg-white/75 border border-slate-200 flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={linkTitle}
-                onChange={(e) => setLinkTitle(e.target.value)}
-                placeholder="Link Label (optional)"
-                className="glass-input px-3 py-2 rounded-xl text-xs sm:w-48"
-              />
-              <input
-                type="text"
-                value={linkUrl}
-                onChange={(e) => setLinkUrl(e.target.value)}
-                placeholder="Paste URL (https://...)"
-                className="glass-input flex-1 px-3 py-2 rounded-xl text-xs"
-              />
+      {/* Clean Single-Row Filter Toolbar */}
+      <div className="glass-card rounded-2xl p-3.5 border border-white/55 space-y-2.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          {/* Quick Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {QUICK_TABS.map((t) => (
               <button
+                key={t.id}
                 type="button"
-                onClick={handleAddExternalLink}
-                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800"
+                onClick={() => setQuickTab(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                  quickTab === t.id
+                    ? 'btn-theme-primary'
+                    : 'text-slate-600 hover:bg-white/60 bg-white/30'
+                }`}
               >
-                Add Link
+                {t.label}
               </button>
-            </div>
-          )}
-
-          {showPollBuilder && (
-            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-2.5">
-              <p className="text-xs font-bold text-indigo-950">Quick Peer Study Poll</p>
-              <input
-                type="text"
-                value={pollQuestion}
-                onChange={(e) => setPollQuestion(e.target.value)}
-                placeholder="Poll question (e.g., Which chapter revision notes should we share next?)"
-                className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold"
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {pollOptions.map((opt, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={opt}
-                      onChange={(e) => {
-                        const next = [...pollOptions];
-                        next[idx] = e.target.value;
-                        setPollOptions(next);
-                      }}
-                      placeholder={`Option ${idx + 1}`}
-                      className="glass-input flex-1 px-3 py-1.5 rounded-xl text-xs"
-                    />
-                    {pollOptions.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() => setPollOptions(pollOptions.filter((_, i) => i !== idx))}
-                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {pollOptions.length < 4 && (
-                <button
-                  type="button"
-                  onClick={() => setPollOptions([...pollOptions, ''])}
-                  className="text-[11px] font-bold text-indigo-800 hover:underline"
-                >
-                  + Add Another Option
-                </button>
-              )}
-            </div>
-          )}
-
-          {composeAttachments.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[11px] font-bold text-slate-600">
-                Attached Files ({composeAttachments.length})
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {composeAttachments.map((att) => (
-                  <div key={att.id} className="relative group">
-                    {renderAttachmentBadge(att, true)}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setComposeAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                      }
-                      className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-md hover:bg-rose-700"
-                      title="Remove attachment"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-3 pt-1">
-            <span className="text-[11px] text-slate-500">
-              Supports PNG/JPG/WebP, PDF, DOCX, PPTX, XLSX/CSV, MP3/WAV Audio, TXT &amp; Links.
-            </span>
-            <button
-              type="submit"
-              disabled={submittingPost}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{submittingPost ? 'Posting...' : 'Publish Post'}</span>
-            </button>
+            ))}
           </div>
-        </form>
-      )}
 
-      {/* Room Channels & Search/Filters */}
-      <div className="glass-card rounded-3xl p-4 space-y-3.5">
-        <div className="flex flex-col lg:flex-row gap-3">
-          {mode === 'admin' && !lockSchool && (
-            <div className="sm:w-64 shrink-0">
+          {/* Search + Dropdowns */}
+          <div className="flex flex-wrap items-center gap-2">
+            {mode === 'admin' && !lockSchool && (
               <select
                 value={selectedSchoolId}
                 onChange={(e) => setSelectedSchoolId(e.target.value)}
-                className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold"
+                className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-semibold"
               >
-                <option value="all">All Registered Schools ({posts.length})</option>
+                <option value="all">All Schools</option>
                 {adminSchools.map((s) => (
                   <option key={s.academy_id} value={s.academy_id}>
                     {s.academy_name} ({s.post_count})
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
 
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                mode === 'student'
-                  ? `Search ${detectedClass} chat, notes, PDFs, or classmates...`
-                  : 'Search class chats, notes, doubts, file names, or students...'
-              }
-              className="glass-input w-full pl-9 pr-3 py-2 rounded-xl text-xs"
-            />
-          </div>
+            {mode !== 'student' && (
+              <select
+                value={selectedClassRoom}
+                onChange={(e) => setSelectedClassRoom(e.target.value)}
+                className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="all">All Classes</option>
+                {classes.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            )}
 
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="glass-input px-3 py-2 rounded-xl text-xs font-medium lg:w-44"
-          >
-            <option value="all">All Categories</option>
-            {Object.entries(CATEGORY_META).map(([key, meta]) => (
-              <option key={key} value={key}>
-                {meta.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Class Room Header: Locked Auto-Detected Class for Students OR Full Multi-Class Switcher for Teachers/Admin */}
-        {mode === 'student' ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-emerald-50/90 border border-emerald-200/80 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
-              <span className="font-extrabold text-emerald-950">
-                Active Class Room: {detectedClass}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-200/70 text-emerald-900 text-[10px] font-bold">
-                Auto-Detected ({filteredPosts.length} {filteredPosts.length === 1 ? 'message' : 'messages'})
-              </span>
-            </div>
-            <span className="text-[11px] text-emerald-800/85 font-medium">
-              Strictly scoped to your class • Teachers &amp; Admin can also view
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
-            <button
-              type="button"
-              onClick={() => setSelectedClassRoom('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
-                selectedClassRoom === 'all'
-                  ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
-                  : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
-              }`}
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-semibold"
             >
-              All Classes ({classPostCounts.all || 0})
-            </button>
+              <option value="all">All Topics</option>
+              {(Object.keys(CATEGORY_LABELS) as CommunityCategory[]).map((k) => (
+                <option key={k} value={k}>
+                  {CATEGORY_LABELS[k]}
+                </option>
+              ))}
+            </select>
 
-            {classes.map((cls) => {
-              const isActive = canonicalClassMatch(selectedClassRoom) === canonicalClassMatch(cls);
-              const count = classPostCounts[cls] || 0;
-              return (
-                <button
-                  key={cls}
-                  type="button"
-                  onClick={() => setSelectedClassRoom(cls)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
-                    isActive
-                      ? 'bg-indigo-800 text-white border-indigo-800 shadow-xs'
-                      : 'bg-white/70 text-slate-700 border-slate-200/80 hover:bg-white'
-                  }`}
-                >
-                  <span>{cls === 'General' ? 'General (All School)' : cls}</span>
-                  {count > 0 && (
-                    <span
-                      className={`text-[10px] px-1.5 rounded-full font-bold ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search..."
+                className="glass-input rounded-xl pl-8 pr-3 py-1.5 text-xs w-40 sm:w-48"
+              />
+            </div>
           </div>
-        )}
-
-        {/* Quick Media & Status Filters */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/60">
-          {QUICK_FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setQuickFilter(f.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                quickFilter === f.id
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-slate-600 hover:bg-white/80'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
         </div>
       </div>
 
-      {/* Instant Quick Class Chat Input Bar */}
-      <form
-        onSubmit={handleSendQuickChat}
-        className="glass-card rounded-2xl p-3.5 space-y-2 border border-emerald-200/70"
-      >
-        {quickChatAtts.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {quickChatAtts.map((att) => (
-              <div
-                key={att.id}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-indigo-900"
-              >
-                <span className="truncate max-w-[160px]">{att.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setQuickChatAtts((prev) => prev.filter((x) => x.id !== att.id))}
-                  className="text-rose-600"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="flex items-center gap-2">
-          <input
-            ref={quickFileInputRef}
-            type="file"
-            multiple
-            accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.mp3,.wav,.m4a,.ogg"
-            onChange={handleSelectQuickChatFiles}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => quickFileInputRef.current?.click()}
-            title="Attach Photo, PDF, Docs, or Audio"
-            className="p-2.5 rounded-xl bg-white/85 hover:bg-white border border-slate-200 text-slate-700 shrink-0"
-          >
-            <Paperclip className="w-4 h-4 text-indigo-700" />
-          </button>
-          <input
-            type="text"
-            value={quickChatText}
-            onChange={(e) => setQuickChatText(e.target.value)}
-            placeholder={
-              mode === 'student'
-                ? `Message ${detectedClass} classmates or attach notes/photo/PDF...`
-                : `Send quick message to ${
-                    selectedClassRoom === 'all' ? 'General (All School)' : selectedClassRoom
-                  }...`
-            }
-            className="glass-input flex-1 px-3.5 py-2.5 rounded-xl text-xs"
-          />
-          <button
-            type="submit"
-            disabled={sendingQuickChat || (!quickChatText.trim() && quickChatAtts.length === 0)}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50 shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{sendingQuickChat ? 'Sending...' : 'Send'}</span>
-          </button>
-        </div>
-      </form>
-
-      {/* Main Content: Empty / Community Feed / Live Chat Stream */}
+      {/* Posts Feed or Chat View */}
       {loading ? (
-        <div className="glass-card rounded-3xl p-10 text-center text-xs text-slate-500">
-          Loading class chat &amp; community discussions...
+        <div className="glass-card rounded-2xl p-10 text-center text-xs text-slate-500">
+          Loading class discussions...
         </div>
       ) : filteredPosts.length === 0 ? (
-        <div className="glass-card rounded-3xl p-10 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-800 flex items-center justify-center mx-auto">
-            <BookOpen className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-900">
-              No messages in {mode === 'student' ? detectedClass : selectedClassRoom === 'all' ? 'this view' : selectedClassRoom} yet
-            </h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Say hello, share handwritten study notes, upload a photo/PDF, or start a study poll above!
-            </p>
-          </div>
+        <div className="glass-card rounded-2xl p-10 text-center space-y-2 border border-white/55">
+          <BookOpen className="w-8 h-8 mx-auto text-[var(--theme-accent)] opacity-80" />
+          <h3 className="text-sm font-bold text-slate-900">No Messages or Notes Yet</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Start a discussion, share handwritten notes, upload a PDF, or ask a question for your classmates and teachers.
+          </p>
         </div>
       ) : layoutMode === 'chat' ? (
-        /* CHAT STREAM VIEW */
-        <div className="glass-card rounded-3xl p-4 sm:p-5 space-y-3 max-h-[68vh] overflow-y-auto">
-          {chatSortedPosts.map((post) => {
-            const isMine =
-              post.author_user_id === currentActorId ||
-              (student?.id && post.author_id === student.id) ||
-              (teacher?.id && post.author_id === teacher.id);
-            const canDelete = mode === 'admin' || mode === 'teacher' || isMine;
-            const imageAtts = (post.attachments || []).filter((a) => a.type === 'image');
-            const otherAtts = (post.attachments || []).filter((a) => a.type !== 'image');
-
+        <div className="glass-card rounded-2xl p-4 border border-white/55 space-y-3 max-h-[65vh] overflow-y-auto">
+          {chatSortedPosts.map((p) => {
+            const mine = p.author_user_id === currentActorId || p.author_id === currentActorId;
             return (
-              <div
-                key={post.id}
-                className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-              >
+              <div key={p.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                 <div
-                  className={`max-w-[90%] sm:max-w-[78%] rounded-2xl p-3.5 space-y-2 border shadow-2xs ${
-                    post.author_role === 'TEACHER'
-                      ? 'bg-indigo-50/90 border-indigo-200/80 text-slate-900'
-                      : post.author_role === 'ADMIN'
-                      ? 'bg-emerald-50/90 border-emerald-200/80 text-slate-900'
-                      : isMine
-                      ? 'bg-emerald-700 text-white border-emerald-800 rounded-br-sm'
-                      : 'bg-white/85 border-slate-200/80 text-slate-900 rounded-bl-sm'
+                  className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 space-y-1.5 ${
+                    mine
+                      ? 'bg-[var(--theme-accent)]/15 border border-[var(--theme-accent)]/25'
+                      : 'bg-white/75 border border-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-3 text-[10px]">
-                    <div className="flex items-center gap-1.5 flex-wrap font-bold">
-                      <span>{post.author_name}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-full ${
-                          post.author_role === 'TEACHER'
-                            ? 'bg-indigo-800 text-white'
-                            : post.author_role === 'ADMIN'
-                            ? 'bg-emerald-700 text-white'
-                            : isMine
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {post.author_role === 'TEACHER'
-                          ? 'Teacher'
-                          : post.author_role === 'ADMIN'
-                          ? 'Admin'
-                          : post.class_name}
-                      </span>
-                      {mode !== 'student' && (
-                        <span className="opacity-75">• {post.class_name}</span>
-                      )}
-                      {mode === 'admin' && !lockSchool && (
-                        <span className="opacity-75">• {post.academy_name}</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="opacity-70">{formatRelativeTime(post.created_at)}</span>
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeletePost(post.id)}
-                          className="p-0.5 rounded hover:bg-rose-500/20 text-rose-500"
-                          title="Delete message"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
+                  <div className="text-[10px] text-slate-600 flex items-center gap-1.5">
+                    <strong className="text-slate-900">{p.author_name}</strong>
+                    <span>· {p.class_name}</span>
+                    <span>· {formatRelativeTime(p.created_at)}</span>
                   </div>
-
-                  {post.title && (
-                    <p className="text-xs font-extrabold">{post.title}</p>
+                  {p.title && p.title !== CATEGORY_LABELS[p.category] && (
+                    <p className="text-xs font-bold text-slate-900">{p.title}</p>
                   )}
-                  {post.content && (
-                    <p className="text-xs whitespace-pre-wrap leading-relaxed">{post.content}</p>
-                  )}
-
-                  {imageAtts.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {imageAtts.map((att) => renderAttachmentBadge(att, true))}
-                    </div>
-                  )}
-                  {otherAtts.length > 0 && (
-                    <div className="space-y-1.5 text-slate-900">
-                      {otherAtts.map((att) => renderAttachmentBadge(att, true))}
-                    </div>
-                  )}
-
-                  {(post.replies || []).length > 0 && (
-                    <div className="pt-1.5 border-t border-black/10 space-y-1">
-                      {(post.replies || []).map((r) => (
-                        <div key={r.id} className="text-[11px] opacity-90">
-                          <strong>{r.author_name}:</strong> {r.content}
-                        </div>
-                      ))}
+                  {p.content && <p className="text-xs text-slate-800 whitespace-pre-wrap">{p.content}</p>}
+                  {p.attachments && p.attachments.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {p.attachments.map((att) => renderAttachment(att, true))}
                     </div>
                   )}
                 </div>
@@ -1542,524 +1256,293 @@ export const StudentCommunityHub: React.FC<StudentCommunityHubProps> = ({
           })}
         </div>
       ) : (
-        /* COMMUNITY FEED VIEW */
-        <div className="space-y-4">
-          {filteredPosts.map((post) => {
-            const catMeta = CATEGORY_META[post.category] || CATEGORY_META.notes_share;
-            const helpfulList = post.helpful_by || [];
-            const hasHelpful = helpfulList.includes(currentActorId);
-            const isSaved = savedIds.includes(post.id);
-            const isExpanded = Boolean(expandedPostIds[post.id]);
-            const canDelete =
-              mode === 'admin' ||
-              mode === 'teacher' ||
-              post.author_user_id === currentActorId ||
-              (student?.id && post.author_id === student.id);
-            const canModerate = mode === 'teacher' || mode === 'admin';
-            const totalPollVotes = post.poll
-              ? post.poll.options.reduce((sum, o) => sum + (o.votes?.length || 0), 0)
-              : 0;
-            const imageAtts = (post.attachments || []).filter((a) => a.type === 'image');
-            const otherAtts = (post.attachments || []).filter((a) => a.type !== 'image');
+        <div className="space-y-3.5">{filteredPosts.map(renderPostCard)}</div>
+      )}
 
-            return (
-              <article
-                key={post.id}
-                className={`glass-card rounded-3xl p-5 space-y-3.5 transition-all ${
-                  post.is_pinned ? 'ring-2 ring-amber-400/70' : ''
-                }`}
-              >
-                {/* Header Row */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    {post.author_photo ? (
-                      <img
-                        src={post.author_photo}
-                        alt={post.author_name}
-                        className="w-10 h-10 rounded-2xl object-cover ring-1 ring-white/60 shrink-0"
-                      />
-                    ) : (
-                      <div
-                        className={`w-10 h-10 rounded-2xl flex items-center justify-center font-extrabold text-xs shrink-0 ${
-                          post.author_role === 'TEACHER'
-                            ? 'bg-indigo-800 text-white'
-                            : post.author_role === 'ADMIN'
-                            ? 'bg-emerald-700 text-white'
-                            : 'bg-rose-100 text-rose-900'
-                        }`}
-                      >
-                        {(post.author_name || 'S').slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
+      {/* Detailed Post / Poll Modal */}
+      {showComposer && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handlePublishPost}
+            className="glass-card rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 border border-white/60 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-slate-900">Create Study Post or Poll</h2>
+              <button type="button" onClick={() => setShowComposer(false)} className="p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-extrabold text-slate-900">
-                          {post.author_name}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                            post.author_role === 'TEACHER'
-                              ? 'bg-indigo-800 text-white border-indigo-800'
-                              : post.author_role === 'ADMIN'
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-white/80 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          {post.author_role === 'TEACHER'
-                            ? `Teacher${post.author_subject ? ` • ${post.author_subject}` : ''}`
-                            : post.author_role === 'ADMIN'
-                            ? 'Platform Admin'
-                            : `Student${post.author_class ? ` • ${post.author_class}` : ''}`}
-                        </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/5 text-slate-700 border border-slate-300/60">
-                          {post.class_name || 'General'}
-                        </span>
-                        {mode === 'admin' && !lockSchool && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                            <School className="w-3 h-3" />
-                            <span>{post.academy_name}</span>
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500">
-                        <span className={`px-2 py-0.5 rounded-lg border font-semibold ${catMeta.badgeClass}`}>
-                          {catMeta.label}
-                        </span>
-                        <span>• {formatRelativeTime(post.created_at)}</span>
-                        {post.is_pinned && (
-                          <span className="inline-flex items-center gap-1 text-amber-700 font-bold">
-                            <Pin className="w-3 h-3" /> Pinned
-                          </span>
-                        )}
-                        {post.is_solved && (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                            <CheckCircle2 className="w-3 h-3" /> Verified Helpful
-                          </span>
-                        )}
-                        {post.is_locked && (
-                          <span className="inline-flex items-center gap-1 text-rose-700 font-bold">
-                            <Lock className="w-3 h-3" /> Locked
-                          </span>
-                        )}
-                      </div>
-                    </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {mode === 'admin' && (
+                <select
+                  value={composeAcademyId}
+                  onChange={(e) => setComposeAcademyId(e.target.value)}
+                  className="glass-input rounded-xl px-3 py-2 text-xs font-semibold sm:col-span-2"
+                >
+                  {adminSchools.map((s) => (
+                    <option key={s.academy_id} value={s.academy_id}>
+                      {s.academy_name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Class Room</label>
+                {mode === 'student' ? (
+                  <div className="glass-input rounded-xl px-3 py-2 text-xs font-bold text-emerald-800">
+                    {detectedClass} (Auto-Detected)
                   </div>
-
-                  {/* Moderation & Owner Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0 self-start">
-                    {canModerate && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void handleModerate(post.id, { is_pinned: !post.is_pinned })}
-                          title={post.is_pinned ? 'Unpin Post' : 'Pin Post'}
-                          className={`p-1.5 rounded-xl border text-xs transition-colors ${
-                            post.is_pinned
-                              ? 'bg-amber-100 border-amber-300 text-amber-800'
-                              : 'bg-white/70 border-slate-200 text-slate-600 hover:bg-white'
-                          }`}
-                        >
-                          <Pin className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleModerate(post.id, { is_solved: !post.is_solved })}
-                          title={post.is_solved ? 'Unmark Solved' : 'Mark Solved / Helpful'}
-                          className={`p-1.5 rounded-xl border text-xs transition-colors ${
-                            post.is_solved
-                              ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
-                              : 'bg-white/70 border-slate-200 text-slate-600 hover:bg-white'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleModerate(post.id, { is_locked: !post.is_locked })}
-                          title={post.is_locked ? 'Unlock Replies' : 'Lock Replies'}
-                          className={`p-1.5 rounded-xl border text-xs transition-colors ${
-                            post.is_locked
-                              ? 'bg-rose-100 border-rose-300 text-rose-800'
-                              : 'bg-white/70 border-slate-200 text-slate-600 hover:bg-white'
-                          }`}
-                        >
-                          {post.is_locked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                        </button>
-                      </>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => toggleSavePost(post.id)}
-                      title={isSaved ? 'Remove Bookmark' : 'Save Post'}
-                      className={`p-1.5 rounded-xl border text-xs transition-colors ${
-                        isSaved
-                          ? 'bg-indigo-100 border-indigo-300 text-indigo-800'
-                          : 'bg-white/70 border-slate-200 text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      <Bookmark className="w-3.5 h-3.5" />
-                    </button>
-
-                    {canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeletePost(post.id)}
-                        title="Delete Post"
-                        className="p-1.5 rounded-xl border border-rose-200 bg-rose-50/80 text-rose-700 hover:bg-rose-100 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Title & Content */}
-                <div className="space-y-1.5">
-                  {post.title && (
-                    <h3 className="text-base font-extrabold text-slate-900 leading-snug">
-                      {post.title}
-                    </h3>
-                  )}
-                  {post.content && (
-                    <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
-                      {post.content}
-                    </p>
-                  )}
-                </div>
-
-                {/* Image Gallery */}
-                {imageAtts.length > 0 && (
-                  <div
-                    className={`grid gap-2.5 ${
-                      imageAtts.length === 1 ? 'grid-cols-1 max-w-md' : 'grid-cols-2 sm:grid-cols-3'
-                    }`}
+                ) : (
+                  <select
+                    value={composeClass}
+                    onChange={(e) => setComposeClass(e.target.value)}
+                    className="glass-input w-full rounded-xl px-3 py-2 text-xs font-semibold"
                   >
-                    {imageAtts.map((att) => renderAttachmentBadge(att, false))}
-                  </div>
+                    {classes.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
                 )}
-
-                {/* Other Attachments */}
-                {otherAtts.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {otherAtts.map((att) => renderAttachmentBadge(att, false))}
-                  </div>
-                )}
-
-                {/* Study Poll */}
-                {post.poll && (
-                  <div className="p-4 rounded-2xl bg-white/75 border border-indigo-200/70 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
-                        <BarChart3 className="w-3.5 h-3.5 text-indigo-700" />
-                        <span>{post.poll.question}</span>
-                      </p>
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        {totalPollVotes} {totalPollVotes === 1 ? 'vote' : 'votes'}
-                      </span>
-                    </div>
-                    <div className="space-y-2">
-                      {post.poll.options.map((opt) => {
-                        const count = opt.votes?.length || 0;
-                        const pct = totalPollVotes > 0 ? Math.round((count / totalPollVotes) * 100) : 0;
-                        const myVote = (opt.votes || []).includes(currentActorId);
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            disabled={mode === 'admin'}
-                            onClick={() => void handleVotePoll(post.id, opt.id)}
-                            className={`relative w-full text-left overflow-hidden rounded-xl border px-3 py-2 text-xs transition-all ${
-                              myVote
-                                ? 'border-indigo-700 bg-indigo-50/70 font-bold text-indigo-950'
-                                : 'border-slate-200 bg-white/80 hover:bg-slate-50 text-slate-800'
-                            }`}
-                          >
-                            <div
-                              className="absolute inset-y-0 left-0 bg-indigo-500/15 transition-all duration-300"
-                              style={{ width: `${pct}%` }}
-                            />
-                            <div className="relative flex items-center justify-between gap-2">
-                              <span>{opt.text}</span>
-                              <span className="text-[11px] font-bold text-slate-600">
-                                {pct}% ({count})
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Footer Reactions & Thread Trigger */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={mode === 'admin'}
-                      onClick={() => void handleToggleHelpful(post.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                        hasHelpful
-                          ? 'bg-emerald-700 text-white border-emerald-700'
-                          : 'bg-white/75 text-slate-700 border-slate-200 hover:bg-white'
-                      }`}
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      <span>Helpful ({helpfulList.length})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedPostIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }))
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/75 text-slate-700 border border-slate-200 hover:bg-white transition-colors"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-indigo-700" />
-                      <span>
-                        {post.replies?.length || 0}{' '}
-                        {(post.replies?.length || 0) === 1 ? 'Reply' : 'Replies'}
-                      </span>
-                    </button>
-                  </div>
-
-                  <span className="text-[10px] text-slate-400">
-                    Visible to {post.class_name || 'Class'}, Teachers &amp; Admin
-                  </span>
-                </div>
-
-                {/* Expandable Replies Thread */}
-                {isExpanded && (
-                  <div className="pt-2 space-y-3 border-t border-slate-200/60">
-                    {(post.replies || []).length === 0 ? (
-                      <p className="text-xs text-slate-500 italic px-1">
-                        No replies yet. Help your classmate with an answer or notes!
-                      </p>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {(post.replies || []).map((rep) => (
-                          <div
-                            key={rep.id}
-                            className={`rounded-2xl p-3 text-xs space-y-2 border ${
-                              rep.author_role === 'TEACHER'
-                                ? 'bg-indigo-50/75 border-indigo-200/80'
-                                : rep.author_role === 'ADMIN'
-                                ? 'bg-emerald-50/75 border-emerald-200/80'
-                                : 'bg-white/70 border-slate-200/70'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-bold text-slate-900">{rep.author_name}</span>
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    rep.author_role === 'TEACHER'
-                                      ? 'bg-indigo-800 text-white'
-                                      : rep.author_role === 'ADMIN'
-                                      ? 'bg-emerald-700 text-white'
-                                      : 'bg-slate-200/80 text-slate-700'
-                                  }`}
-                                >
-                                  {rep.author_role === 'TEACHER'
-                                    ? 'Faculty'
-                                    : rep.author_role === 'ADMIN'
-                                    ? 'Admin'
-                                    : rep.author_class || 'Classmate'}
-                                </span>
-                                <span className="text-[10px] text-slate-500">
-                                  {formatRelativeTime(rep.created_at)}
-                                </span>
-                              </div>
-                              {canModerate && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteReply(post.id, rep.id)}
-                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg"
-                                  title="Delete reply"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-
-                            {rep.content && (
-                              <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
-                                {rep.content}
-                              </p>
-                            )}
-
-                            {(rep.attachments || []).length > 0 && (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {(rep.attachments || []).map((att) => renderAttachmentBadge(att, true))}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Reply Composer */}
-                    {(!post.is_locked || mode === 'teacher' || mode === 'admin') ? (
-                      <div className="space-y-2 pt-1">
-                        {(replyAttachments[post.id] || []).length > 0 && (
-                          <div className="flex flex-wrap gap-2">
-                            {(replyAttachments[post.id] || []).map((att) => (
-                              <div
-                                key={att.id}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-medium text-indigo-900"
-                              >
-                                <span className="truncate max-w-[140px]">{att.name}</span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReplyAttachments((prev) => ({
-                                      ...prev,
-                                      [post.id]: (prev[post.id] || []).filter((x) => x.id !== att.id),
-                                    }))
-                                  }
-                                  className="text-rose-600"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <label className="p-2 rounded-xl bg-white/80 border border-slate-200 text-slate-600 hover:text-indigo-800 cursor-pointer shrink-0">
-                            <Paperclip className="w-4 h-4" />
-                            <input
-                              type="file"
-                              multiple
-                              accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.mp3,.wav,.m4a"
-                              onChange={(e) => void handleSelectReplyFiles(post.id, e)}
-                              className="hidden"
-                            />
-                          </label>
-                          <input
-                            type="text"
-                            value={replyDrafts[post.id] || ''}
-                            onChange={(e) =>
-                              setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey) {
-                                e.preventDefault();
-                                void handleSendReply(post.id);
-                              }
-                            }}
-                            placeholder="Write a helpful reply or attach solution photo/PDF..."
-                            className="glass-input flex-1 px-3 py-2 rounded-xl text-xs"
-                          />
-                          <button
-                            type="button"
-                            disabled={submittingReplyId === post.id}
-                            onClick={() => void handleSendReply(post.id)}
-                            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 disabled:opacity-50"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Reply</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-medium text-rose-800 flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Replies on this post have been locked by a teacher or admin.</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Image Lightbox Modal */}
-      {previewImage && (
-        <div
-          onClick={() => setPreviewImage(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-4xl w-full bg-white/95 rounded-3xl overflow-hidden shadow-2xl border border-white/40"
-          >
-            <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ImageIcon className="w-4 h-4 text-indigo-700 shrink-0" />
-                <span className="text-xs font-bold text-slate-900 truncate">{previewImage.name}</span>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadCommunityAttachment(previewImage)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-800 text-white text-xs font-semibold hover:bg-indigo-900"
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Topic</label>
+                <select
+                  value={composeCategory}
+                  onChange={(e) => setComposeCategory(e.target.value as CommunityCategory)}
+                  className="glass-input w-full rounded-xl px-3 py-2 text-xs font-semibold"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewImage(null)}
-                  className="p-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                  {(Object.keys(CATEGORY_LABELS) as CommunityCategory[]).map((k) => (
+                    <option key={k} value={k}>
+                      {CATEGORY_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[75vh]">
-              <img
-                src={previewImage.dataUrl || previewImage.url}
-                alt={previewImage.name}
-                className="max-h-[70vh] max-w-full object-contain rounded-xl"
+
+            <input
+              type="text"
+              value={composeTitle}
+              onChange={(e) => setComposeTitle(e.target.value)}
+              placeholder="Headline (e.g., Chapter 4 Physics Formula Sheet)"
+              className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold"
+            />
+
+            <textarea
+              rows={4}
+              value={composeContent}
+              onChange={(e) => setComposeContent(e.target.value)}
+              placeholder="Write notes, ask your class a question, or explain a solution..."
+              className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm resize-none"
+            />
+
+            {/* Attachment & Poll Toolbar */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="glass-input px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{readingFiles ? 'Reading...' : 'Add Photo / PDF / File'}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,audio/*"
+                onChange={(e) => {
+                  void handleSelectFiles(e.target.files, 'composer');
+                  e.target.value = '';
+                }}
+                className="hidden"
               />
+
+              <button
+                type="button"
+                onClick={() => setShowLinkInput(!showLinkInput)}
+                className="glass-input px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Add Link</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPollBuilder(!showPollBuilder)}
+                className="glass-input px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Add Poll</span>
+              </button>
             </div>
-          </div>
+
+            {showLinkInput && (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={linkTitle}
+                  onChange={(e) => setLinkTitle(e.target.value)}
+                  placeholder="Link title"
+                  className="glass-input rounded-xl px-3 py-1.5 text-xs flex-1"
+                />
+                <input
+                  type="text"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="glass-input rounded-xl px-3 py-1.5 text-xs flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddExternalLink}
+                  className="btn-theme-primary px-3 py-1.5 rounded-xl text-xs font-bold"
+                >
+                  Add
+                </button>
+              </div>
+            )}
+
+            {showPollBuilder && (
+              <div className="rounded-xl bg-white/60 p-3 space-y-2 border border-white">
+                <input
+                  type="text"
+                  value={pollQuestion}
+                  onChange={(e) => setPollQuestion(e.target.value)}
+                  placeholder="Poll question..."
+                  className="glass-input w-full rounded-xl px-3 py-1.5 text-xs font-semibold"
+                />
+                {pollOptions.map((opt, idx) => (
+                  <input
+                    key={idx}
+                    type="text"
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) => prev.map((x, i) => (i === idx ? e.target.value : x)))
+                    }
+                    placeholder={`Option ${idx + 1}`}
+                    className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                  />
+                ))}
+                {pollOptions.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="text-xs font-semibold text-[var(--theme-accent)]"
+                  >
+                    + Add Option
+                  </button>
+                )}
+              </div>
+            )}
+
+            {composeAttachments.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {composeAttachments.map((att) => (
+                  <span
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-xs border border-slate-200"
+                  >
+                    {att.name}
+                    <button
+                      type="button"
+                      onClick={() => setComposeAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {(mode === 'teacher' || mode === 'admin') && (
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={composePin}
+                  onChange={(e) => setComposePin(e.target.checked)}
+                />
+                <span>Pin post at top of class room</span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/50">
+              <button
+                type="button"
+                onClick={() => setShowComposer(false)}
+                className="glass-input px-4 py-2 rounded-xl text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingPost}
+                className="btn-theme-primary px-5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                {submittingPost ? 'Publishing...' : 'Publish'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* Inline PDF Reader Modal */}
-      {previewPdf && (
+      {/* Photo Lightbox */}
+      {previewImage?.dataUrl && (
         <div
+          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={() => setPreviewImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImage(null)}
+            className="self-end p-2 rounded-xl bg-white/15 text-white mb-2"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={previewImage.dataUrl}
+            alt={previewImage.name}
+            className="max-h-[80vh] max-w-full rounded-xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <p className="text-white/80 text-xs mt-2">{previewImage.name}</p>
+        </div>
+      )}
+
+      {/* PDF Reader */}
+      {previewPdf?.dataUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
           onClick={() => setPreviewPdf(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
         >
           <div
+            className="bg-white rounded-2xl w-full max-w-4xl h-[85vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
-            className="max-w-5xl w-full h-[85vh] bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col"
           >
-            <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <FileText className="w-4 h-4 text-rose-700 shrink-0" />
-                <span className="text-xs font-bold text-slate-900 truncate">{previewPdf.name}</span>
-              </div>
+            <div className="px-4 py-3 border-b flex items-center justify-between text-xs font-bold">
+              <span className="truncate flex items-center gap-2">
+                <Eye className="w-4 h-4 text-rose-600" />
+                {previewPdf.name}
+              </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => downloadCommunityAttachment(previewPdf)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-800 text-white text-xs font-semibold hover:bg-indigo-900"
+                  className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
+                  Download
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewPdf(null)}
-                  className="p-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >
+                <button type="button" onClick={() => setPreviewPdf(null)} className="p-1">
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <iframe
-              title={previewPdf.name}
-              src={previewPdf.dataUrl || previewPdf.url}
-              className="flex-1 w-full bg-slate-100"
-            />
+            <iframe title={previewPdf.name} src={previewPdf.dataUrl} className="w-full flex-1 border-0" />
           </div>
         </div>
       )}

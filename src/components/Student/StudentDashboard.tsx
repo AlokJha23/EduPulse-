@@ -18,6 +18,7 @@ import {
   Building2,
   ShieldCheck,
   MessagesSquare,
+  Camera,
 } from 'lucide-react';
 import { NotesViewerModal } from '../Common/NotesViewerModal';
 import { isSuperAdminUser } from '../../utils/rbac';
@@ -171,35 +172,46 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* Auto-Detected Own-Class Chat & Peer Community Card */}
-      <div
-        onClick={() => onNavigate('community')}
-        className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-emerald-300/60"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-800 border border-emerald-300/60 flex items-center justify-center shrink-0">
-            <MessagesSquare className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-extrabold text-slate-900">
-                {student?.class_name ? `${student.class_name} ` : ''}Class Chat &amp; Community
-              </h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                {student?.class_name ? `Auto-Detected: ${student.class_name}` : 'My Class Room'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Chat with your {student?.class_name || 'class'} classmates, share handwritten notes, photos, PDFs &amp; polls — visible to teachers &amp; admin.
-            </p>
-          </div>
-        </div>
+      {/* Compact Spaces Row: Own-Class Community & Photo Gallery */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors self-start sm:self-auto shrink-0"
+          onClick={() => onNavigate('community')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
         >
-          <span>Open Class Chat</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/12 text-emerald-800 flex items-center justify-center shrink-0">
+              <MessagesSquare className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                {student?.class_name ? `${student.class_name} Community` : 'Class Community'}
+              </h2>
+              <p className="text-xs text-slate-600 truncate">
+                Peer notes, photos, PDFs &amp; discussions
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('gallery')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/12 text-rose-800 flex items-center justify-center shrink-0">
+              <Camera className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900">Class Photo Gallery</h2>
+              <p className="text-xs text-slate-600 truncate">
+                {student?.class_name || 'Class'} &amp; school event albums
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
         </button>
       </div>
 

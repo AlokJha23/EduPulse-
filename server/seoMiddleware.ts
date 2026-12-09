@@ -104,6 +104,7 @@ export function injectRouteSeoIntoHtml(
     <meta name="robots" content="${escapeHtmlAttr(route.robots || 'index, follow')}" />
     <meta name="author" content="${DEFAULT_SITE_NAME}" />
     <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />
+    <link rel="image_src" href="${escapeHtmlAttr(absoluteImageUrl)}" />
 
     <!-- Open Graph Metadata -->
     <meta property="og:type" content="${escapeHtmlAttr(route.ogType || 'website')}" />

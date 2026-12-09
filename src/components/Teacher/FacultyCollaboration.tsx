@@ -264,6 +264,25 @@ export const FacultyCollaboration: React.FC = () => {
     }
   };
 
+  const handleToggleGalleryPermission = async (member: any) => {
+    try {
+      const nextVal = !member.can_upload_gallery;
+      const res = await api.teacher.setStaffGalleryPermission(member.id, nextVal);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              faculty: prev.faculty.map((f) =>
+                f.id === member.id ? { ...f, can_upload_gallery: res.can_upload_gallery } : f
+              ),
+            }
+          : prev
+      );
+    } catch (err: any) {
+      alert(err.message || 'Failed to update gallery permission');
+    }
+  };
+
   const handleLeaveAcademy = async () => {
     if (
       !confirm(
@@ -585,7 +604,27 @@ export const FacultyCollaboration: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center">
+                  <div className="flex flex-wrap items-center gap-2 self-end sm:self-center">
+                    {isAdmin &&
+                      !(
+                        member.role_in_academy === 'admin' ||
+                        member.role_in_academy === 'HEAD_TEACHER' ||
+                        member.is_owner
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleGalleryPermission(member)}
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                            member.can_upload_gallery
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                          title="Allow or pause class photo gallery uploads for this teacher"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{member.can_upload_gallery ? 'Gallery Upload: On' : 'Gallery Upload: Off'}</span>
+                        </button>
+                      )}
                     {member.id === teacher?.id ? (
                       <button
                         type="button"

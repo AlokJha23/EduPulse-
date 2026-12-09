@@ -29,6 +29,9 @@ const PlatformAdminConsole = lazy(() =>
 const StudentCommunityHub = lazy(() =>
   import('./components/Common/StudentCommunityHub').then((m) => ({ default: m.StudentCommunityHub }))
 );
+const ClassGallery = lazy(() =>
+  import('./components/Common/ClassGallery').then((m) => ({ default: m.ClassGallery }))
+);
 const SchoolProfileSection = lazy(() =>
   import('./components/Common/SchoolProfileSection').then((m) => ({ default: m.SchoolProfileSection }))
 );
@@ -118,6 +121,7 @@ const VIEW_TO_SEO_PATH: Record<string, string> = {
   tests: '/tests',
   notes: '/notes',
   community: '/community',
+  gallery: '/gallery',
 };
 
 const AppContent: React.FC = () => {
@@ -385,6 +389,13 @@ const AppContent: React.FC = () => {
                   <TeacherDoubts initialDetailDoubtId={initialDetailId} />
                 )}
                 {currentView === 'community' && <StudentCommunityHub mode="teacher" />}
+                {currentView === 'gallery' && (
+                  <ClassGallery
+                    role="TEACHER"
+                    currentUserId={user.id}
+                    currentTeacherId={teacher?.id}
+                  />
+                )}
                 {currentView === 'assignments' && (
                   <AssignmentManager initialDetailAssignmentId={initialDetailId} />
                 )}
@@ -419,6 +430,9 @@ const AppContent: React.FC = () => {
                   <StudentDoubts initialDetailDoubtId={initialDetailId} />
                 )}
                 {currentView === 'community' && <StudentCommunityHub mode="student" />}
+                {currentView === 'gallery' && (
+                  <ClassGallery role="STUDENT" currentUserId={user.id} />
+                )}
                 {currentView === 'assignments' && (
                   <StudentAssignments initialDetailAssignmentId={initialDetailId} />
                 )}

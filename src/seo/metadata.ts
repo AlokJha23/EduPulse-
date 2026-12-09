@@ -119,6 +119,23 @@ export const SEO_ROUTES: RouteSeoMetadata[] = [
     defaultView: 'community',
     eyebrow: 'Class Community',
   },
+  {
+    path: '/gallery',
+    title: 'Academiq School Gallery – Class Events & Moments',
+    description:
+      'Browse class-specific school event albums, science exhibitions, sports days, and classroom moments curated by authorized teachers.',
+    ogDescription:
+      'Class-organized school photo gallery and event memories curated by authorized faculty.',
+    keywords:
+      'school photo gallery, class photo albums, school events pictures, annual day photos, Academiq gallery',
+    imagePath: '/social-preview.jpg',
+    imageAlt: 'Academiq School and Class Photo Gallery',
+    robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    ogType: 'website',
+    defaultRole: 'STUDENT',
+    defaultView: 'gallery',
+    eyebrow: 'School Gallery',
+  },
 ];
 
 export const NOT_FOUND_ROUTE_META: RouteSeoMetadata = {

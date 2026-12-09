@@ -6,7 +6,7 @@ import {
   requireAcademyFeature,
   AuthenticatedRequest,
 } from '../auth';
-import { AssignmentSubmission, TestResult, LeaveRequest, CommunityPost, CommunityReply } from '../../src/types';
+import { AssignmentSubmission, TestResult, LeaveRequest, CommunityPost, CommunityReply, GalleryPhoto } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
 export const studentRouter = Router();
@@ -1719,6 +1719,96 @@ studentRouter.delete('/community/:postId', (req: AuthenticatedRequest, res: Resp
   saveDB();
   res.json({ success: true });
 });
+
+// 14. Auto-Detected Class Photo Gallery (View-Only for Students: Own Class + School Events)
+function isGalleryPhotoVisibleToStudent(photo: GalleryPhoto, studentClass: string): boolean {
+  return (
+    isSameStudentClass(photo.class_name, studentClass) ||
+    normalizeStr(photo.class_name) === 'general'
+  );
+}
+
+studentRouter.get('/gallery', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const classFilter = cleanParam(req.query.class_name);
+  const categoryFilter = cleanParam(req.query.category);
+  const search = cleanParam(req.query.search)?.toLowerCase();
+
+  let photos = (db.gallery_photos || []).filter(
+    (p) => p.academy_id === meta.academyId && isGalleryPhotoVisibleToStudent(p, meta.detectedClass)
+  );
+
+  if (classFilter && classFilter !== 'all') {
+    photos = photos.filter((p) => canonicalClass(p.class_name) === canonicalClass(classFilter));
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    photos = photos.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    photos = photos.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.caption || '').toLowerCase().includes(search) ||
+        (p.uploader_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  photos = [...photos].sort((a, b) => {
+    if (Boolean(a.is_featured) !== Boolean(b.is_featured)) return a.is_featured ? -1 : 1;
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  res.json({
+    academy_id: meta.academyId,
+    academy_name: meta.academyName,
+    detected_class: meta.detectedClass,
+    classes: [meta.detectedClass, 'General'],
+    can_upload: false,
+    photos,
+  });
+});
+
+studentRouter.post('/gallery/:photoId/like', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const photo = (db.gallery_photos || []).find(
+    (p) =>
+      p.id === req.params.photoId &&
+      p.academy_id === meta.academyId &&
+      isGalleryPhotoVisibleToStudent(p, meta.detectedClass)
+  );
+  if (!photo) {
+    res.status(404).json({ error: 'Gallery photo not found.' });
+    return;
+  }
+
+  const actorId = req.user?.userId || student.id;
+  if (!Array.isArray(photo.liked_by)) photo.liked_by = [];
+  const idx = photo.liked_by.indexOf(actorId);
+  let liked = false;
+  if (idx >= 0) {
+    photo.liked_by.splice(idx, 1);
+  } else {
+    photo.liked_by.push(actorId);
+    liked = true;
+  }
+  saveDB();
+  res.json({ liked_by: photo.liked_by, count: photo.liked_by.length, liked });
+});
+
 
 
 

@@ -40,6 +40,7 @@ export interface TeacherProfile {
   assigned_subjects?: string[];
   assigned_classes?: string[];
   is_owner?: boolean;
+  can_upload_gallery?: boolean;
   joined_at?: string;
   invited_by?: string;
 }
@@ -670,4 +671,33 @@ export interface CommunityPost {
   created_at: string;
   updated_at: string;
 }
+
+export type GalleryAlbumCategory =
+  | 'classroom'
+  | 'events'
+  | 'sports'
+  | 'science'
+  | 'excursion'
+  | 'achievements';
+
+export interface GalleryPhoto {
+  id: string;
+  academy_id: string;
+  academy_name: string;
+  class_name: string;
+  title: string;
+  caption?: string;
+  category: GalleryAlbumCategory;
+  event_date: string;
+  image_url: string;
+  uploader_id: string;
+  uploader_user_id: string;
+  uploader_name: string;
+  uploader_role?: 'TEACHER' | 'ADMIN';
+  uploader_subject?: string;
+  is_featured?: boolean;
+  liked_by: string[];
+  created_at: string;
+}
+
 

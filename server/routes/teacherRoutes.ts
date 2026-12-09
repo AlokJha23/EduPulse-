@@ -8,6 +8,7 @@ import {
   requireAcademyFeature,
   AuthenticatedRequest,
   hashPassword,
+  isSuperAdminEmail,
 } from '../auth';
 import {
   TeacherProfile,
@@ -31,6 +32,7 @@ import {
   AdmitCardConfig,
   CommunityPost,
   CommunityReply,
+  GalleryPhoto,
 } from '../../src/types';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
@@ -1916,6 +1918,13 @@ teacherRouter.get('/staff', (req: AuthenticatedRequest, res: Response) => {
         classes_taught: t.classes_taught || [],
         role_in_academy: t.role_in_academy || (t.id === ws.academyId ? 'HEAD_TEACHER' : 'CO_TEACHER'),
         is_owner: t.id === ws.academyId || t.role_in_academy === 'HEAD_TEACHER',
+        can_upload_gallery: Boolean(
+          t.can_upload_gallery ||
+            t.is_owner ||
+            t.id === ws.academyId ||
+            t.role_in_academy === 'HEAD_TEACHER' ||
+            isSuperAdminEmail(t.email)
+        ),
         profile_photo: t.profile_photo || '',
         joined_at: t.joined_at || (t as any).created_at || new Date().toISOString(),
         materials_count: materialsCount,
@@ -3764,6 +3773,255 @@ teacherRouter.delete('/community/:postId/replies/:replyId', (req: AuthenticatedR
   saveDB();
   res.json({ success: true });
 });
+
+// 16. Per-Class School Photo Gallery & Authorized Teacher Upload Controls
+function canTeacherUploadGallery(t: TeacherProfile, academyId: string): boolean {
+  return Boolean(
+    t.can_upload_gallery ||
+      t.is_owner ||
+      t.id === academyId ||
+      t.role_in_academy === 'HEAD_TEACHER' ||
+      isSuperAdminEmail(t.email)
+  );
+}
+
+teacherRouter.patch('/staff/:id/gallery-permission', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const actor = getTeacherProfile(req, res);
+  if (!actor) return;
+  const ws = getTeacherWorkspace(actor);
+
+  const actorCanManage =
+    actor.id === ws.academyId ||
+    actor.is_owner ||
+    actor.role_in_academy === 'HEAD_TEACHER' ||
+    isSuperAdminEmail(actor.email);
+
+  if (!actorCanManage) {
+    res.status(403).json({ error: 'Only the Head Teacher or Platform Admin can assign Gallery Upload access.' });
+    return;
+  }
+
+  const target = db.teachers.find(
+    (t) => t.id === req.params.id && (t.academy_id || t.id) === ws.academyId
+  );
+  if (!target) {
+    res.status(404).json({ error: 'Faculty member not found in your school.' });
+    return;
+  }
+
+  const nextVal = Boolean(req.body?.can_upload_gallery);
+  target.can_upload_gallery = nextVal;
+  saveDB();
+
+  res.json({
+    success: true,
+    id: target.id,
+    can_upload_gallery: canTeacherUploadGallery(target, ws.academyId),
+    message: nextVal
+      ? `${target.name} can now upload class gallery photos.`
+      : `Gallery upload access paused for ${target.name}.`,
+  });
+});
+
+teacherRouter.get('/gallery', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const classFilter = cleanParam(req.query.class_name);
+  const categoryFilter = cleanParam(req.query.category);
+  const search = cleanParam(req.query.search)?.toLowerCase();
+
+  let photos = (db.gallery_photos || []).filter((p) => p.academy_id === ws.academyId);
+
+  if (classFilter && classFilter !== 'all') {
+    photos = photos.filter((p) => canonicalClass(p.class_name) === canonicalClass(classFilter));
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    photos = photos.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    photos = photos.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.caption || '').toLowerCase().includes(search) ||
+        (p.uploader_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  photos = [...photos].sort((a, b) => {
+    if (Boolean(a.is_featured) !== Boolean(b.is_featured)) return a.is_featured ? -1 : 1;
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  const authorizedTeachers = db.teachers
+    .filter((t) => (t.academy_id || t.id) === ws.academyId && canTeacherUploadGallery(t, ws.academyId))
+    .map((t) => ({ id: t.id, name: t.name, subject: t.subject || 'Faculty' }));
+
+  const canManagePermissions = Boolean(
+    teacher.id === ws.academyId ||
+      teacher.is_owner ||
+      teacher.role_in_academy === 'HEAD_TEACHER' ||
+      isSuperAdminEmail(teacher.email)
+  );
+
+  res.json({
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    classes: getTeacherCommunityClasses(ws.academyId),
+    can_upload: canTeacherUploadGallery(teacher, ws.academyId),
+    can_manage_permissions: canManagePermissions,
+    authorized_teachers: authorizedTeachers,
+    photos,
+  });
+});
+
+teacherRouter.post('/gallery', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  if (!canTeacherUploadGallery(teacher, ws.academyId)) {
+    res.status(403).json({
+      error: 'Only authorized teachers selected by your Head Teacher or Admin can upload gallery photos.',
+    });
+    return;
+  }
+
+  const body = req.body || {};
+  const className = typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : 'General';
+  const category = (typeof body.category === 'string' ? body.category : 'classroom') as GalleryPhoto['category'];
+  const baseTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  const caption = typeof body.caption === 'string' ? body.caption.trim() : '';
+  const eventDate = typeof body.event_date === 'string' && body.event_date.trim()
+    ? body.event_date.trim()
+    : new Date().toISOString().split('T')[0];
+
+  const rawItems: Array<{ image_url: string; title?: string }> = Array.isArray(body.photos)
+    ? body.photos.filter((x: any) => typeof x?.image_url === 'string' && x.image_url.trim())
+    : typeof body.image_url === 'string' && body.image_url.trim()
+    ? [{ image_url: body.image_url.trim(), title: baseTitle }]
+    : [];
+
+  if (rawItems.length === 0) {
+    res.status(400).json({ error: 'Please select at least one photo to upload.' });
+    return;
+  }
+
+  if (!Array.isArray(db.gallery_photos)) db.gallery_photos = [];
+  const now = new Date().toISOString();
+  const created: GalleryPhoto[] = rawItems.slice(0, 12).map((item, idx) => ({
+    id: `gal-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    class_name: className,
+    category,
+    title: (item.title || baseTitle || `${className} Photo`).trim(),
+    caption,
+    image_url: item.image_url.trim(),
+    event_date: eventDate,
+    uploader_id: teacher.id,
+    uploader_user_id: req.user?.userId || teacher.user_id || teacher.id,
+    uploader_name: teacher.name || 'Faculty',
+    uploader_role: isSuperAdminEmail(teacher.email) ? 'ADMIN' : 'TEACHER',
+    uploader_subject: teacher.subject || 'Faculty',
+    is_featured: Boolean(body.is_featured),
+    liked_by: [],
+    created_at: now,
+  }));
+
+  db.gallery_photos.unshift(...created);
+  saveDB();
+
+  res.status(201).json({ photos: created, count: created.length });
+});
+
+teacherRouter.post('/gallery/:photoId/like', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const photo = (db.gallery_photos || []).find(
+    (p) => p.id === req.params.photoId && p.academy_id === ws.academyId
+  );
+  if (!photo) {
+    res.status(404).json({ error: 'Gallery photo not found.' });
+    return;
+  }
+
+  const actorId = req.user?.userId || teacher.id;
+  if (!Array.isArray(photo.liked_by)) photo.liked_by = [];
+  const idx = photo.liked_by.indexOf(actorId);
+  let liked = false;
+  if (idx >= 0) {
+    photo.liked_by.splice(idx, 1);
+  } else {
+    photo.liked_by.push(actorId);
+    liked = true;
+  }
+  saveDB();
+  res.json({ liked_by: photo.liked_by, count: photo.liked_by.length, liked });
+});
+
+teacherRouter.patch('/gallery/:photoId/feature', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  if (!canTeacherUploadGallery(teacher, ws.academyId)) {
+    res.status(403).json({ error: 'Only authorized gallery teachers can highlight photos.' });
+    return;
+  }
+
+  const photo = (db.gallery_photos || []).find(
+    (p) => p.id === req.params.photoId && p.academy_id === ws.academyId
+  );
+  if (!photo) {
+    res.status(404).json({ error: 'Gallery photo not found.' });
+    return;
+  }
+
+  photo.is_featured = typeof req.body?.is_featured === 'boolean' ? req.body.is_featured : !photo.is_featured;
+  saveDB();
+  res.json(photo);
+});
+
+teacherRouter.delete('/gallery/:photoId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const idx = (db.gallery_photos || []).findIndex(
+    (p) => p.id === req.params.photoId && p.academy_id === ws.academyId
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Gallery photo not found.' });
+    return;
+  }
+
+  const target = db.gallery_photos[idx];
+  const isOwnerOrAdmin =
+    teacher.id === ws.academyId ||
+    teacher.is_owner ||
+    teacher.role_in_academy === 'HEAD_TEACHER' ||
+    isSuperAdminEmail(teacher.email);
+
+  if (!isOwnerOrAdmin && target.uploader_id !== teacher.id) {
+    res.status(403).json({ error: 'You can only remove photos you uploaded.' });
+    return;
+  }
+
+  db.gallery_photos.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
 
 
 

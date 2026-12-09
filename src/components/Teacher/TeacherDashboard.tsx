@@ -20,6 +20,7 @@ import {
   Building2,
   ShieldCheck,
   MessagesSquare,
+  Camera,
 } from 'lucide-react';
 import { isSuperAdminUser } from '../../utils/rbac';
 
@@ -173,35 +174,44 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* All Classes Chat & Student Peer Community Oversight Banner */}
-      <div
-        onClick={() => onNavigate('community')}
-        className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border border-indigo-200/70"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-800 border border-indigo-200/70 flex items-center justify-center shrink-0">
-            <MessagesSquare className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-extrabold text-slate-900">
-                All Classes Chat &amp; Community
-              </h2>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
-                All Classes • Teacher View
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              View, chat, share notes/photos/PDFs, and moderate student peer rooms across every class in your school.
-            </p>
-          </div>
-        </div>
+      {/* Compact Spaces Row: Class Community & Photo Gallery */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-800 text-white text-xs font-bold hover:bg-indigo-900 transition-colors self-start sm:self-auto shrink-0"
+          onClick={() => onNavigate('community')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
         >
-          <span>Open Class Chats</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/12 text-indigo-800 flex items-center justify-center shrink-0">
+              <MessagesSquare className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900">Class Community</h2>
+              <p className="text-xs text-slate-600 truncate">
+                All classes peer chat, notes &amp; PDFs
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('gallery')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/12 text-rose-800 flex items-center justify-center shrink-0">
+              <Camera className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900">School Photo Gallery</h2>
+              <p className="text-xs text-slate-600 truncate">
+                Class event albums · authorized teacher uploads
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
         </button>
       </div>
 

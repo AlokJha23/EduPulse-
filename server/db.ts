@@ -23,6 +23,7 @@ import {
   PtmSchedule,
   AdmitCardConfig,
   CommunityPost,
+  GalleryPhoto,
 } from '../src/types';
 import { SchoolFeatureKey } from '../src/utils/featureFlags';
 
@@ -84,6 +85,7 @@ interface DatabaseSchema {
   ptm_schedules: PtmSchedule[];
   admit_card_configs: AdmitCardConfig[];
   community_posts: CommunityPost[];
+  gallery_photos: GalleryPhoto[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -118,6 +120,7 @@ let db: DatabaseSchema = {
   ptm_schedules: [],
   admit_card_configs: [],
   community_posts: [],
+  gallery_photos: [],
 };
 
 // Ensure data folder exists safely
@@ -177,6 +180,7 @@ function hydrateSchema(parsed: any): DatabaseSchema {
     ptm_schedules: Array.isArray(parsed?.ptm_schedules) ? parsed.ptm_schedules : [],
     admit_card_configs: Array.isArray(parsed?.admit_card_configs) ? parsed.admit_card_configs : [],
     community_posts: Array.isArray(parsed?.community_posts) ? parsed.community_posts : [],
+    gallery_photos: Array.isArray(parsed?.gallery_photos) ? parsed.gallery_photos : [],
   };
 }
 

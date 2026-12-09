@@ -21,6 +21,7 @@ import {
   AdmitCardConfig,
   CommunityPost,
   CommunityReply,
+  GalleryPhoto,
 } from '../types';
 import { generateSmartQuestionsOffline } from '../utils/smartQuestionGenerator';
 import { ALL_SCHOOL_FEATURE_KEYS } from '../utils/featureFlags';
@@ -57,6 +58,7 @@ export interface LocalDatabase {
   chat_contacts?: any[];
   chat_sessions?: any[];
   community_posts?: CommunityPost[];
+  gallery_photos?: GalleryPhoto[];
   suspended_academies?: string[];
   academy_features?: Record<string, string[]>;
 }
@@ -86,6 +88,7 @@ export const DEFAULT_DB: LocalDatabase = {
   chat_contacts: [],
   chat_sessions: [],
   community_posts: [],
+  gallery_photos: [],
   suspended_academies: [],
   academy_features: {},
 };
@@ -121,6 +124,7 @@ function normalizeLocalDB(parsed: any): LocalDatabase {
     chat_contacts: Array.isArray(parsed?.chat_contacts) ? parsed.chat_contacts : [],
     chat_sessions: Array.isArray(parsed?.chat_sessions) ? parsed.chat_sessions : [],
     community_posts: Array.isArray(parsed?.community_posts) ? parsed.community_posts : [],
+    gallery_photos: Array.isArray(parsed?.gallery_photos) ? parsed.gallery_photos : [],
     suspended_academies: Array.isArray(parsed?.suspended_academies) ? parsed.suspended_academies : [],
     academy_features:
       parsed?.academy_features && typeof parsed.academy_features === 'object' ? parsed.academy_features : {},
@@ -1850,6 +1854,9 @@ export const OfflineStorageEngine = {
         classes_taught: t.classes_taught || [],
         role_in_academy: t.role_in_academy || 'FACULTY',
         is_owner: t.is_owner ?? false,
+        can_upload_gallery: Boolean(
+          t.can_upload_gallery || t.is_owner || t.id === academyId || t.role_in_academy === 'HEAD_TEACHER'
+        ),
         profile_photo: t.profile_photo || '',
         joined_at: (t as any).created_at || new Date().toISOString(),
         materials_count: db.materials.filter((m) => m.teacher_id === t.id).length,
@@ -3021,6 +3028,7 @@ export const OfflineStorageEngine = {
         chat_contacts: mergeArr(current.chat_contacts || [], incoming.chat_contacts || []),
         chat_sessions: mergeArr(current.chat_sessions || [], incoming.chat_sessions || []),
         community_posts: mergeArr(current.community_posts || [], incoming.community_posts || []),
+        gallery_photos: mergeArr(current.gallery_photos || [], incoming.gallery_photos || []),
         suspended_academies: Array.from(
           new Set([...(current.suspended_academies || []), ...(incoming.suspended_academies || [])])
         ),
@@ -3400,5 +3408,312 @@ export const OfflineStorageEngine = {
       posts,
     };
   },
+
+  // Per-Class School Photo Gallery (100% Offline & Authorized Teacher Upload Controls)
+  syncGalleryFromServer(photos: GalleryPhoto[]) {
+    if (!Array.isArray(photos)) return;
+    const db = getStorageDB();
+    const map = new Map<string, GalleryPhoto>();
+    (db.gallery_photos || []).forEach((p) => p?.id && map.set(p.id, p));
+    photos.forEach((p) => p?.id && map.set(p.id, p));
+    db.gallery_photos = Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+    saveStorageDB(db);
+  },
+
+  setFacultyGalleryPermission(teacherId: string, canUploadGallery: boolean) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const myTeacher = me?.teacher;
+    const academyId = myTeacher?.academy_id || myTeacher?.id || 'acad-local';
+    const isAdminOrHead = Boolean(
+      myTeacher?.is_owner ||
+        myTeacher?.id === academyId ||
+        myTeacher?.role_in_academy === 'HEAD_TEACHER'
+    );
+    if (!isAdminOrHead) {
+      throw new Error('Only Head Teacher or Admin can change Gallery upload access.');
+    }
+    const target = db.teachers.find((t) => t.id === teacherId);
+    if (!target) throw new Error('Faculty member not found.');
+    target.can_upload_gallery = Boolean(canUploadGallery);
+    saveStorageDB(db);
+    return {
+      success: true,
+      id: target.id,
+      can_upload_gallery: Boolean(target.can_upload_gallery || target.is_owner || target.role_in_academy === 'HEAD_TEACHER'),
+      message: canUploadGallery
+        ? `${target.name} can now upload class gallery photos.`
+        : `Gallery upload access paused for ${target.name}.`,
+    };
+  },
+
+  getGalleryFeed(params?: { class_name?: string; category?: string; search?: string }) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher = me?.user?.role === 'TEACHER';
+
+    const canonicalCls = (val?: string | null) => {
+      const s = normStr(val);
+      if (!s) return '';
+      const m = s.match(/^(?:class|grade|std|standard)?\s*(\d{1,2})(?:st|nd|rd|th)?$/i);
+      return m ? `class ${parseInt(m[1], 10)}` : s;
+    };
+
+    let academyId = 'acad-local';
+    let academyName = 'Academiq Campus';
+    let detectedClass = 'General';
+    let canUpload = false;
+    let canManagePermissions = false;
+
+    if (isTeacher && me?.teacher) {
+      academyId = me.teacher.academy_id || me.teacher.id;
+      academyName = me.teacher.academy_name || me.teacher.institution || 'Academiq Campus';
+      canManagePermissions = Boolean(
+        me.teacher.is_owner ||
+          me.teacher.id === academyId ||
+          me.teacher.role_in_academy === 'HEAD_TEACHER'
+      );
+      canUpload = Boolean(me.teacher.can_upload_gallery || canManagePermissions);
+    } else if (me?.student) {
+      const directTeacher = db.teachers.find(
+        (t) => t.id === me.student.teacher_id || t.academy_id === me.student.teacher_id
+      );
+      academyId = directTeacher?.academy_id || me.student.teacher_id || 'acad-local';
+      academyName = directTeacher?.academy_name || directTeacher?.institution || me.student.academy_name || 'Academiq Campus';
+      detectedClass = me.student.class_name?.trim() || 'General';
+    }
+
+    let photos = (db.gallery_photos || []).filter((p) => p.academy_id === academyId);
+    let classList: string[] = [];
+
+    if (!isTeacher) {
+      classList = [detectedClass, 'General'];
+      photos = photos.filter(
+        (p) => canonicalCls(p.class_name) === canonicalCls(detectedClass) || normStr(p.class_name) === 'general'
+      );
+      if (params?.class_name && params.class_name !== 'all') {
+        photos = photos.filter((p) => canonicalCls(p.class_name) === canonicalCls(params.class_name));
+      }
+    } else {
+      const academyTeachers = new Set<string>([academyId]);
+      db.teachers
+        .filter((t) => (t.academy_id || t.id) === academyId)
+        .forEach((t) => academyTeachers.add(t.id));
+
+      const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+      db.classes.filter((c) => academyTeachers.has(c.teacher_id)).forEach((c) => c.name && classSet.add(c.name));
+      db.students.filter((s) => academyTeachers.has(s.teacher_id)).forEach((s) => s.class_name && classSet.add(s.class_name));
+      photos.forEach((p) => p.class_name && classSet.add(p.class_name));
+      classList = Array.from(classSet);
+
+      if (params?.class_name && params.class_name !== 'all') {
+        photos = photos.filter((p) => canonicalCls(p.class_name) === canonicalCls(params.class_name));
+      }
+    }
+
+    if (params?.category && params.category !== 'all') {
+      photos = photos.filter((p) => p.category === params.category);
+    }
+    if (params?.search?.trim()) {
+      const q = params.search.trim().toLowerCase();
+      photos = photos.filter(
+        (p) =>
+          (p.title || '').toLowerCase().includes(q) ||
+          (p.caption || '').toLowerCase().includes(q) ||
+          (p.uploader_name || '').toLowerCase().includes(q)
+      );
+    }
+
+    photos = [...photos].sort((a, b) => {
+      if (Boolean(a.is_featured) !== Boolean(b.is_featured)) return a.is_featured ? -1 : 1;
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+
+    const authorizedTeachers = db.teachers
+      .filter(
+        (t) =>
+          (t.academy_id || t.id) === academyId &&
+          Boolean(t.can_upload_gallery || t.is_owner || t.id === academyId || t.role_in_academy === 'HEAD_TEACHER')
+      )
+      .map((t) => ({ id: t.id, name: t.name, subject: t.subject || 'Faculty' }));
+
+    return {
+      academy_id: academyId,
+      academy_name: academyName,
+      detected_class: detectedClass,
+      classes: classList,
+      can_upload: canUpload,
+      can_manage_permissions: canManagePermissions,
+      authorized_teachers: authorizedTeachers,
+      photos,
+    };
+  },
+
+  uploadGalleryPhotos(payload: any, asAdmin = false) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher = me?.user?.role === 'TEACHER';
+    if (!isTeacher && !asAdmin) {
+      throw new Error('Only authorized teachers can upload gallery photos.');
+    }
+
+    let academyId = payload?.academy_id || 'acad-local';
+    let academyName = 'Academiq Campus';
+    let uploaderId = me?.user?.id || 'super-admin';
+    let uploaderName = me?.user?.name || 'Platform Admin';
+    let uploaderSubject = asAdmin ? 'Platform Owner' : 'Faculty';
+    const uploaderRole: 'TEACHER' | 'ADMIN' = asAdmin ? 'ADMIN' : 'TEACHER';
+
+    if (asAdmin && payload?.academy_id) {
+      const tMatch = db.teachers.find((t) => (t.academy_id || t.id) === payload.academy_id);
+      academyName = tMatch?.academy_name || tMatch?.institution || 'Academiq Campus';
+    } else if (me?.teacher) {
+      academyId = me.teacher.academy_id || me.teacher.id;
+      academyName = me.teacher.academy_name || me.teacher.institution || 'Academiq Campus';
+      uploaderId = me.teacher.id;
+      uploaderName = me.teacher.name || 'Faculty';
+      uploaderSubject = me.teacher.subject || 'Faculty';
+      const canUpload = Boolean(
+        me.teacher.can_upload_gallery ||
+          me.teacher.is_owner ||
+          me.teacher.id === academyId ||
+          me.teacher.role_in_academy === 'HEAD_TEACHER'
+      );
+      if (!canUpload) {
+        throw new Error('Only authorized teachers selected by your Head Teacher or Admin can upload gallery photos.');
+      }
+    }
+
+    const className = payload?.class_name?.trim() || 'General';
+    const category = payload?.category || 'classroom';
+    const baseTitle = String(payload?.title || '').trim();
+    const caption = String(payload?.caption || '').trim();
+    const eventDate = payload?.event_date || new Date().toISOString().split('T')[0];
+    const items: Array<{ image_url: string; title?: string }> = Array.isArray(payload?.photos)
+      ? payload.photos
+      : payload?.image_url
+      ? [{ image_url: payload.image_url, title: baseTitle }]
+      : [];
+
+    if (items.length === 0) throw new Error('Please choose at least one photo.');
+    if (!Array.isArray(db.gallery_photos)) db.gallery_photos = [];
+
+    const now = new Date().toISOString();
+    const created: GalleryPhoto[] = items.slice(0, 12).map((item, idx) => ({
+      id: `gal-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      academy_id: academyId,
+      academy_name: academyName,
+      class_name: className,
+      category,
+      title: (item.title || baseTitle || `${className} Photo`).trim(),
+      caption,
+      image_url: item.image_url,
+      event_date: eventDate,
+      uploader_id: uploaderId,
+      uploader_user_id: me?.user?.id || uploaderId,
+      uploader_name: uploaderName,
+      uploader_role: uploaderRole,
+      uploader_subject: uploaderSubject,
+      is_featured: Boolean(payload?.is_featured),
+      liked_by: [],
+      created_at: now,
+    }));
+
+    db.gallery_photos.unshift(...created);
+    saveStorageDB(db);
+    return { photos: created, count: created.length };
+  },
+
+  toggleGalleryLike(photoId: string) {
+    const db = getStorageDB();
+    const photo = (db.gallery_photos || []).find((p) => p.id === photoId);
+    if (!photo) throw new Error('Gallery photo not found.');
+    const me = this.getMe();
+    const actorId = me?.user?.id || me?.student?.id || me?.teacher?.id || 'usr-local';
+    if (!Array.isArray(photo.liked_by)) photo.liked_by = [];
+    const idx = photo.liked_by.indexOf(actorId);
+    let liked = false;
+    if (idx >= 0) {
+      photo.liked_by.splice(idx, 1);
+    } else {
+      photo.liked_by.push(actorId);
+      liked = true;
+    }
+    saveStorageDB(db);
+    return { liked_by: photo.liked_by, count: photo.liked_by.length, liked };
+  },
+
+  toggleGalleryFeature(photoId: string, isFeatured?: boolean) {
+    const db = getStorageDB();
+    const photo = (db.gallery_photos || []).find((p) => p.id === photoId);
+    if (!photo) throw new Error('Gallery photo not found.');
+    photo.is_featured = typeof isFeatured === 'boolean' ? isFeatured : !photo.is_featured;
+    saveStorageDB(db);
+    return photo;
+  },
+
+  deleteGalleryPhoto(photoId: string) {
+    const db = getStorageDB();
+    db.gallery_photos = (db.gallery_photos || []).filter((p) => p.id !== photoId);
+    saveStorageDB(db);
+    return { success: true };
+  },
+
+  getAdminGalleryFeed(params?: { academy_id?: string; class_name?: string; category?: string; search?: string }) {
+    const db = getStorageDB();
+    const allPhotos = Array.isArray(db.gallery_photos) ? db.gallery_photos : [];
+
+    const byAcademy = new Map<string, { academy_id: string; academy_name: string; academy_code: string; photo_count: number }>();
+    db.teachers.forEach((t) => {
+      const aid = t.academy_id || t.id;
+      if (!byAcademy.has(aid)) {
+        byAcademy.set(aid, {
+          academy_id: aid,
+          academy_name: t.academy_name || t.institution || 'Academiq Campus',
+          academy_code: t.academy_code || '',
+          photo_count: allPhotos.filter((p) => p.academy_id === aid).length,
+        });
+      }
+    });
+
+    const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+    db.classes.forEach((c) => c.name && classSet.add(c.name));
+    allPhotos.forEach((p) => p.class_name && classSet.add(p.class_name));
+
+    let photos = [...allPhotos];
+    if (params?.academy_id && params.academy_id !== 'all') {
+      photos = photos.filter((p) => p.academy_id === params.academy_id);
+    }
+    if (params?.class_name && params.class_name !== 'all') {
+      photos = photos.filter((p) => normStr(p.class_name) === normStr(params.class_name));
+    }
+    if (params?.category && params.category !== 'all') {
+      photos = photos.filter((p) => p.category === params.category);
+    }
+    if (params?.search?.trim()) {
+      const q = params.search.trim().toLowerCase();
+      photos = photos.filter(
+        (p) =>
+          (p.title || '').toLowerCase().includes(q) ||
+          (p.caption || '').toLowerCase().includes(q) ||
+          (p.uploader_name || '').toLowerCase().includes(q) ||
+          (p.academy_name || '').toLowerCase().includes(q)
+      );
+    }
+
+    photos.sort((a, b) => {
+      if (Boolean(a.is_featured) !== Boolean(b.is_featured)) return a.is_featured ? -1 : 1;
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+
+    return {
+      schools: Array.from(byAcademy.values()),
+      classes: Array.from(classSet),
+      photos,
+    };
+  },
 };
+
 

@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   MessageSquare,
   MessagesSquare,
+  Camera,
   Building2,
   Landmark,
   CalendarClock,
@@ -37,7 +38,6 @@ interface NavItem {
   id: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  badge?: string;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -67,52 +67,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canUseParentReport = hasFeature('parent_weekly_report');
 
   const teacherNavItems: NavItem[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'students', label: 'Students Roster', icon: Users, badge: 'Manage' },
+    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'students', label: 'Students', icon: Users },
     { id: 'classes', label: 'Classes & Batches', icon: Layers },
-    { id: 'attendance', label: 'Daily Attendance', icon: CalendarCheck },
-    { id: 'notes', label: 'Notes & Multi-Media', icon: BookOpen },
-    { id: 'doubts', label: 'Doubt Resolution', icon: MessageSquare, badge: 'Rich' },
-    { id: 'community', label: 'Class Chats & Community', icon: MessagesSquare, badge: 'All Classes' },
+    { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
+    { id: 'notes', label: 'Study Notes', icon: BookOpen },
+    { id: 'doubts', label: 'Doubt Resolution', icon: MessageSquare },
+    { id: 'community', label: 'Class Community', icon: MessagesSquare },
+    { id: 'gallery', label: 'Photo Gallery', icon: Camera },
     { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
-    { id: 'tests', label: 'CBT Mock Tests', icon: HelpCircle, badge: 'PW/Allen' },
+    { id: 'tests', label: 'Mock Tests', icon: HelpCircle },
     { id: 'marks', label: 'Marks & Results', icon: Award },
-    { id: 'announcements', label: 'Notices & Video Broadcast', icon: Megaphone },
+    { id: 'announcements', label: 'Notices', icon: Megaphone },
     ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
     ...(canUseParentReport
-      ? [{ id: 'parent-report', label: 'Parent Weekly Reports', icon: FileSpreadsheet }]
+      ? [{ id: 'parent-report', label: 'Parent Reports', icon: FileSpreadsheet }]
       : []),
-    { id: 'reports', label: 'Master Reports', icon: FileText },
-    { id: 'school-profile', label: 'School / Tuition Profile', icon: Landmark },
-    { id: 'staff', label: 'Faculty & Academy Hub', icon: Building2, badge: 'Collab' },
-    { id: 'profile', label: 'Faculty Profile', icon: Settings },
+    { id: 'reports', label: 'Reports', icon: FileText },
+    { id: 'school-profile', label: 'School Profile', icon: Landmark },
+    { id: 'staff', label: 'Faculty Hub', icon: Building2 },
+    { id: 'profile', label: 'My Profile', icon: Settings },
   ];
 
   const studentNavItems: NavItem[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'notes', label: 'Study Library & Handouts', icon: BookOpen },
-    { id: 'doubts', label: 'Ask Doubts (Photo/PDF)', icon: MessageSquare, badge: '24/7' },
-    { id: 'community', label: 'Class Chat & Community', icon: MessagesSquare, badge: 'My Class' },
-    { id: 'tests', label: 'Online CBT Tests', icon: HelpCircle, badge: 'PW/Allen' },
-    { id: 'assignments', label: 'Homework & Tasks', icon: FileCheck2 },
-    { id: 'attendance', label: 'My Attendance', icon: CalendarCheck },
+    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'notes', label: 'Study Library', icon: BookOpen },
+    { id: 'doubts', label: 'Ask Doubts', icon: MessageSquare },
+    { id: 'community', label: 'Class Community', icon: MessagesSquare },
+    { id: 'gallery', label: 'Photo Gallery', icon: Camera },
+    { id: 'tests', label: 'Mock Tests', icon: HelpCircle },
+    { id: 'assignments', label: 'Homework', icon: FileCheck2 },
+    { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
     { id: 'marks', label: 'Marks & Scorecard', icon: Award },
-    { id: 'announcements', label: 'Notices & Video Lectures', icon: Megaphone },
+    { id: 'announcements', label: 'Notices', icon: Megaphone },
     ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
     ...(canUseParentReport
-      ? [{ id: 'parent-report', label: 'Parent View & Summary', icon: FileSpreadsheet }]
+      ? [{ id: 'parent-report', label: 'Parent Summary', icon: FileSpreadsheet }]
       : []),
-    { id: 'school-profile', label: 'School / Tuition Info', icon: Landmark },
+    { id: 'school-profile', label: 'School Info', icon: Landmark },
     { id: 'profile', label: 'My Profile', icon: User },
   ];
 
   const isSuperAdmin = isSuperAdminUser(user, teacher, student);
   const baseNavItems = isTeacher ? teacherNavItems : studentNavItems;
   const navItems: NavItem[] = isSuperAdmin
-    ? [
-        { id: 'platform-admin', label: 'Admin Control Center', icon: ShieldCheck, badge: 'Owner' },
-        ...baseNavItems,
-      ]
+    ? [{ id: 'platform-admin', label: 'Admin Control Center', icon: ShieldCheck }, ...baseNavItems]
     : baseNavItems;
 
   return (
@@ -155,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="block text-[11px] text-slate-300/80 truncate">
                 {isTeacher
                   ? `Teacher: ${teacher?.teacher_id || 'teacher001'}`
-                  : `${student?.class_name || 'Student'} • ID: ${student?.student_id || 'STU-001'}`}
+                  : `${student?.class_name || 'Student'} · ID: ${student?.student_id || 'STU-001'}`}
               </span>
             </div>
           </div>
@@ -174,13 +173,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Middle: Navigation Items */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1 scrollbar-thin">
           <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            {isTeacher ? 'Faculty Suite (Offline Ready)' : 'Student Learning Suite'}
+            {isTeacher ? 'Faculty Workspace' : 'Student Portal'}
           </div>
 
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = current === item.id;
-
             const isAdminItem = item.id === 'platform-admin';
 
             return (
@@ -189,7 +187,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 id={`sidebar-nav-${item.id}`}
                 type="button"
                 onClick={() => handleSelect(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all group cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all group cursor-pointer ${
                   isActive
                     ? isAdminItem
                       ? 'bg-emerald-500/85 text-white font-semibold shadow-lg shadow-emerald-950/40 border border-white/25 backdrop-blur-md'
@@ -201,30 +199,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : 'text-slate-300 hover:text-white hover:bg-white/10 active:bg-white/15'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive
-                        ? 'text-white'
-                        : isAdminItem
-                        ? 'text-emerald-300'
-                        : 'text-slate-400 group-hover:text-white'
-                    }`}
-                  />
-                  <span>{item.label}</span>
-                </div>
-
-                {item.badge && !isActive && (
-                  <span
-                    className={`text-[9px] px-2 py-0.5 rounded-full font-semibold border ${
-                      isAdminItem
-                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
-                        : 'bg-white/10 text-indigo-200 border-white/15'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive
+                      ? 'text-white'
+                      : isAdminItem
+                      ? 'text-emerald-300'
+                      : 'text-slate-400 group-hover:text-white'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}

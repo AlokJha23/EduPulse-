@@ -41,6 +41,7 @@ import {
   FileKey2,
   Palette,
   MessagesSquare,
+  Camera,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -57,9 +58,10 @@ import { VaultTransferPanel } from './VaultTransferPanel';
 import { SchoolBrandingStudio } from './SchoolBrandingStudio';
 import { HealthRadarPanel } from './HealthRadarPanel';
 import { StudentCommunityHub } from '../Common/StudentCommunityHub';
+import { ClassGallery } from '../Common/ClassGallery';
 
-type AdminTab = 'overview' | 'health' | 'schools' | 'communities' | 'vault' | 'chatbot' | 'users' | 'broadcast';
-type SchoolInspectorTab = 'features' | 'branding' | 'community' | 'teachers' | 'students' | 'content';
+type AdminTab = 'overview' | 'health' | 'schools' | 'communities' | 'gallery' | 'vault' | 'chatbot' | 'users' | 'broadcast';
+type SchoolInspectorTab = 'features' | 'branding' | 'community' | 'gallery' | 'teachers' | 'students' | 'content';
 
 function formatDateTime(iso?: string): string {
   if (!iso) return '—';
@@ -572,6 +574,11 @@ export const PlatformAdminConsole: React.FC = () => {
             label: 'Class Chats & Communities',
             icon: MessagesSquare,
           },
+          {
+            id: 'gallery',
+            label: 'Photo Gallery',
+            icon: Camera,
+          },
           { id: 'vault', label: 'Backup Vault (.academiq)', icon: FileKey2 },
           {
             id: 'chatbot',
@@ -633,6 +640,9 @@ export const PlatformAdminConsole: React.FC = () => {
 
       {/* COMMUNITIES OVERSIGHT TAB */}
       {activeTab === 'communities' && <StudentCommunityHub mode="admin" />}
+
+      {/* CROSS-SCHOOL PHOTO GALLERY TAB */}
+      {activeTab === 'gallery' && <ClassGallery role="ADMIN" currentUserId={user?.id || 'super-admin'} />}
 
       {/* ENCRYPTED BACKUP & DEVICE-TRANSFER VAULT TAB */}
       {activeTab === 'vault' && (
@@ -1125,6 +1135,10 @@ export const PlatformAdminConsole: React.FC = () => {
                         label: 'Class Chats & Community',
                       },
                       {
+                        id: 'gallery',
+                        label: 'Photo Gallery',
+                      },
+                      {
                         id: 'teachers',
                         label: `Teachers / Faculty (${selectedSchoolDetail.teachers?.length || 0})`,
                       },
@@ -1153,6 +1167,7 @@ export const PlatformAdminConsole: React.FC = () => {
                       >
                         {st.id === 'branding' && <Palette className="w-3.5 h-3.5" />}
                         {st.id === 'community' && <MessagesSquare className="w-3.5 h-3.5" />}
+                        {st.id === 'gallery' && <Camera className="w-3.5 h-3.5" />}
                         <span>{st.label}</span>
                       </button>
                     ))}
@@ -1541,6 +1556,16 @@ export const PlatformAdminConsole: React.FC = () => {
                   {schoolInspectorTab === 'community' && (
                     <StudentCommunityHub
                       mode="admin"
+                      initialSchoolId={selectedSchoolDetail.school.academy_id}
+                      lockSchool
+                    />
+                  )}
+
+                  {/* School Photo Gallery Oversight */}
+                  {schoolInspectorTab === 'gallery' && (
+                    <ClassGallery
+                      role="ADMIN"
+                      currentUserId={user?.id || 'super-admin'}
                       initialSchoolId={selectedSchoolDetail.school.academy_id}
                       lockSchool
                     />

@@ -1127,6 +1127,20 @@ export const api = {
       }
     },
 
+    async setStaffGalleryPermission(id: string, can_upload_gallery: boolean) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/staff/${id}/gallery-permission`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify({ can_upload_gallery }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.setFacultyGalleryPermission(id, can_upload_gallery);
+      }
+    },
+
     async updateAcademy(payload: { academy_name?: string; academy_logo?: string; regenerate_code?: boolean }) {
       try {
         const res = await apiFetch(`${API_BASE}/teacher/staff/academy`, {
@@ -1533,6 +1547,78 @@ export const api = {
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteCommunityReply(postId, replyId);
+      }
+    },
+
+    // Per-Class School Photo Gallery (Authorized Teacher Uploads)
+    async getGallery(params?: { class_name?: string; category?: string; search?: string }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/teacher/gallery${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (!params?.class_name && !params?.category && !params?.search && Array.isArray(data.photos)) {
+          OfflineStorageEngine.syncGalleryFromServer(data.photos);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getGalleryFeed(params);
+      }
+    },
+
+    async uploadGalleryPhoto(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/gallery`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.uploadGalleryPhotos(payload);
+      }
+    },
+
+    async toggleGalleryLike(photoId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/gallery/${photoId}/like`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.toggleGalleryLike(photoId);
+      }
+    },
+
+    async toggleGalleryFeature(photoId: string, is_featured?: boolean) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/gallery/${photoId}/feature`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify({ is_featured }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.toggleGalleryFeature(photoId, is_featured);
+      }
+    },
+
+    async deleteGalleryPhoto(photoId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/gallery/${photoId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteGalleryPhoto(photoId);
       }
     },
   },
@@ -1948,6 +2034,37 @@ export const api = {
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteCommunityPost(postId);
+      }
+    },
+
+    // Per-Class School Photo Gallery (View-Only for Students)
+    async getGallery(params?: { class_name?: string; category?: string; search?: string }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/student/gallery${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (!params?.class_name && !params?.category && !params?.search && Array.isArray(data.photos)) {
+          OfflineStorageEngine.syncGalleryFromServer(data.photos);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getGalleryFeed(params);
+      }
+    },
+
+    async toggleGalleryLike(photoId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/gallery/${photoId}/like`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.toggleGalleryLike(photoId);
       }
     },
   },
@@ -2509,6 +2626,50 @@ export const api = {
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.deleteCommunityReply(postId, replyId);
+      }
+    },
+
+    async getGallery(params?: { academy_id?: string; class_name?: string; category?: string; search?: string }) {
+      try {
+        const qs = buildQueryString(params);
+        const res = await apiFetch(`${API_BASE}/super-admin/gallery${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (!params?.academy_id && !params?.class_name && !params?.category && !params?.search && Array.isArray(data.photos)) {
+          OfflineStorageEngine.syncGalleryFromServer(data.photos);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminGalleryFeed(params);
+      }
+    },
+
+    async uploadGalleryPhoto(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/gallery`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.uploadGalleryPhotos(payload, true);
+      }
+    },
+
+    async deleteGalleryPhoto(photoId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/gallery/${photoId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteGalleryPhoto(photoId);
       }
     },
   },

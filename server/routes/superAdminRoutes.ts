@@ -11,6 +11,7 @@ import {
 } from '../auth';
 import { normalizeFeatureKeys, SCHOOL_FEATURES_CATALOG } from '../../src/utils/featureFlags';
 import { computePlatformHealthRadar } from '../../src/utils/healthRadarEngine';
+import { GalleryPhoto } from '../../src/types';
 
 const TEMP_PASS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const TEMP_PASS_LOWER = 'abcdefghjkmnpqrstuvwxyz';
@@ -1182,6 +1183,7 @@ superAdminRouter.post('/vault/restore', (req: AuthenticatedRequest, res: Respons
   mergeArray(currentDb.ptm_schedules, normalizedIncoming.ptm_schedules);
   mergeArray(currentDb.admit_card_configs, normalizedIncoming.admit_card_configs);
   mergeArray(currentDb.community_posts, normalizedIncoming.community_posts);
+  mergeArray(currentDb.gallery_photos, normalizedIncoming.gallery_photos);
 
   currentDb.academy_features = {
     ...(currentDb.academy_features || {}),
@@ -1397,6 +1399,131 @@ superAdminRouter.delete('/communities/:postId/replies/:replyId', (req: Authentic
   saveDB();
   res.json({ success: true });
 });
+
+// 15. Super Admin Cross-School Photo Gallery Monitor & Upload
+superAdminRouter.get('/gallery', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const academyIdFilter = typeof req.query.academy_id === 'string' ? req.query.academy_id.trim() : '';
+  const classFilter = typeof req.query.class_name === 'string' ? req.query.class_name.trim() : '';
+  const categoryFilter = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+  const allPhotos = Array.isArray(db.gallery_photos) ? db.gallery_photos : [];
+  const schoolsSummary = Array.from(schoolMap.values()).map((s) => ({
+    academy_id: s.academy_id,
+    academy_name: s.academy_name,
+    academy_code: s.academy_code,
+    photo_count: allPhotos.filter((p) => p.academy_id === s.academy_id).length,
+  }));
+
+  const classSet = new Set<string>(['General', ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)]);
+  db.classes.forEach((c) => c.name && classSet.add(c.name));
+  allPhotos.forEach((p) => p.class_name && classSet.add(p.class_name));
+
+  let photos = [...allPhotos];
+  if (academyIdFilter && academyIdFilter !== 'all') {
+    photos = photos.filter((p) => p.academy_id === academyIdFilter);
+  }
+  if (classFilter && classFilter !== 'all') {
+    photos = photos.filter((p) => (p.class_name || '').trim().toLowerCase() === classFilter.toLowerCase());
+  }
+  if (categoryFilter && categoryFilter !== 'all') {
+    photos = photos.filter((p) => p.category === categoryFilter);
+  }
+  if (search) {
+    photos = photos.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(search) ||
+        (p.caption || '').toLowerCase().includes(search) ||
+        (p.uploader_name || '').toLowerCase().includes(search) ||
+        (p.academy_name || '').toLowerCase().includes(search)
+    );
+  }
+
+  photos.sort((a, b) => {
+    if (Boolean(a.is_featured) !== Boolean(b.is_featured)) return a.is_featured ? -1 : 1;
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  res.json({
+    schools: schoolsSummary,
+    classes: Array.from(classSet),
+    photos,
+  });
+});
+
+superAdminRouter.post('/gallery', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const body = req.body || {};
+  const academyId = String(body.academy_id || '').trim();
+  const schoolMap = buildSchoolMap();
+  const school = schoolMap.get(academyId);
+
+  if (!academyId || !school) {
+    res.status(400).json({ error: 'Please select a registered school to upload gallery photos.' });
+    return;
+  }
+
+  const className = typeof body.class_name === 'string' && body.class_name.trim() ? body.class_name.trim() : 'General';
+  const category = (typeof body.category === 'string' ? body.category : 'events') as GalleryPhoto['category'];
+  const baseTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  const caption = typeof body.caption === 'string' ? body.caption.trim() : '';
+  const eventDate = typeof body.event_date === 'string' && body.event_date.trim()
+    ? body.event_date.trim()
+    : new Date().toISOString().split('T')[0];
+
+  const rawItems: Array<{ image_url: string; title?: string }> = Array.isArray(body.photos)
+    ? body.photos.filter((x: any) => typeof x?.image_url === 'string' && x.image_url.trim())
+    : typeof body.image_url === 'string' && body.image_url.trim()
+    ? [{ image_url: body.image_url.trim(), title: baseTitle }]
+    : [];
+
+  if (rawItems.length === 0) {
+    res.status(400).json({ error: 'Please select at least one photo to upload.' });
+    return;
+  }
+
+  const adminUser = db.users.find((u) => u.id === req.user?.userId);
+  if (!Array.isArray(db.gallery_photos)) db.gallery_photos = [];
+  const now = new Date().toISOString();
+  const created: GalleryPhoto[] = rawItems.slice(0, 12).map((item, idx) => ({
+    id: `gal-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    academy_id: school.academy_id,
+    academy_name: school.academy_name,
+    class_name: className,
+    category,
+    title: (item.title || baseTitle || `${className} Photo`).trim(),
+    caption,
+    image_url: item.image_url.trim(),
+    event_date: eventDate,
+    uploader_id: req.user?.userId || 'super-admin',
+    uploader_user_id: req.user?.userId || 'super-admin',
+    uploader_name: adminUser?.name || 'Platform Admin',
+    uploader_role: 'ADMIN',
+    uploader_subject: 'Platform Owner',
+    is_featured: Boolean(body.is_featured),
+    liked_by: [],
+    created_at: now,
+  }));
+
+  db.gallery_photos.unshift(...created);
+  saveDB();
+  res.status(201).json({ photos: created, count: created.length });
+});
+
+superAdminRouter.delete('/gallery/:photoId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const idx = (db.gallery_photos || []).findIndex((p) => p.id === req.params.photoId);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Gallery photo not found.' });
+    return;
+  }
+  db.gallery_photos.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
 
 
 
