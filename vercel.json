@@ -1,6 +1,11 @@
 {
   "buildCommand": "npx vite build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/seo.js": {
+      "includeFiles": "{dist/index.html,src/seo/routes.json}"
+    }
+  },
   "headers": [
     {
       "source": "/social-(.*).jpg",
@@ -27,8 +32,16 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "source": "/sitemap.xml",
+      "destination": "/api/seo.js?__seo_file=sitemap"
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/api/seo.js?__seo_file=robots"
+    },
+    {
+      "source": "/((?!api/|assets/|.*\\..*).*)",
+      "destination": "/api/seo.js?__seo_path=/$1"
     }
   ]
 }

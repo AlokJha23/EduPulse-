@@ -12,6 +12,7 @@ import {
   MessagesSquare,
 } from 'lucide-react';
 import { isSuperAdminUser } from '../../utils/rbac';
+import { usePreferences } from '../../context/PreferencesContext';
 
 interface MobileBottomNavProps {
   currentView?: string;
@@ -31,6 +32,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onToggleSidebar,
 }) => {
   const { user, teacher, student, role } = useAuth();
+  const { t, language } = usePreferences();
   const active = currentView || activeView || 'dashboard';
   const isSuperAdmin = isSuperAdminUser(user, teacher, student);
 
@@ -68,7 +70,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <LayoutDashboard className="w-5 h-5 mb-0.5" />
-          <span>Overview</span>
+          <span>{t('menu.overview')}</span>
         </button>
 
         <button
@@ -82,7 +84,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <Users className="w-5 h-5 mb-0.5" />
-          <span>Students</span>
+          <span>{t('menu.students')}</span>
         </button>
 
         <button
@@ -96,7 +98,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <CalendarCheck className="w-5 h-5 mb-0.5" />
-          <span>Attendance</span>
+          <span>{t('menu.attendance')}</span>
         </button>
 
         {isSuperAdmin ? (
@@ -111,7 +113,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             }`}
           >
             <ShieldCheck className="w-5 h-5 mb-0.5 text-emerald-600" />
-            <span>Admin</span>
+            <span>{language === 'hi' ? 'एडमिन' : 'Admin'}</span>
           </button>
         ) : (
           <button
@@ -125,7 +127,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             }`}
           >
             <MessagesSquare className="w-5 h-5 mb-0.5" />
-            <span>Class Chat</span>
+            <span>{language === 'hi' ? 'चैट' : 'Class Chat'}</span>
           </button>
         )}
 
@@ -136,7 +138,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           className="flex-1 flex flex-col items-center py-1.5 px-1 rounded-xl text-[10px] font-medium text-slate-600 hover:text-indigo-600 active:scale-95 transition-all cursor-pointer"
         >
           <Menu className="w-5 h-5 mb-0.5 text-indigo-500" />
-          <span className="font-semibold text-slate-800">All Tools</span>
+          <span className="font-semibold text-slate-800">{language === 'hi' ? 'मेनू' : 'All Tools'}</span>
         </button>
       </nav>
     );
@@ -160,7 +162,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <LayoutDashboard className="w-5 h-5 mb-0.5" />
-        <span>Home</span>
+        <span>{t('menu.overview')}</span>
       </button>
 
       <button
@@ -174,7 +176,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <MessagesSquare className="w-5 h-5 mb-0.5" />
-        <span>Community</span>
+        <span>{language === 'hi' ? 'कम्युनिटी' : 'Community'}</span>
       </button>
 
       <button
@@ -188,7 +190,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <FileCheck2 className="w-5 h-5 mb-0.5" />
-        <span>Homework</span>
+        <span>{t('menu.assignments')}</span>
       </button>
 
       {isSuperAdmin ? (
@@ -203,7 +205,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <ShieldCheck className="w-5 h-5 mb-0.5 text-emerald-600" />
-          <span>Admin</span>
+          <span>{language === 'hi' ? 'एडमिन' : 'Admin'}</span>
         </button>
       ) : (
         <button
@@ -217,7 +219,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <HelpCircle className="w-5 h-5 mb-0.5" />
-          <span>Tests</span>
+          <span>{t('menu.tests')}</span>
         </button>
       )}
 
@@ -228,7 +230,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         className="flex-1 flex flex-col items-center py-1.5 px-1 rounded-xl text-[10px] font-medium text-slate-600 hover:text-emerald-600 active:scale-95 transition-all cursor-pointer"
       >
         <Menu className="w-5 h-5 mb-0.5 text-emerald-500" />
-        <span className="font-semibold text-slate-800">All Tools</span>
+        <span className="font-semibold text-slate-800">{language === 'hi' ? 'मेनू' : 'All Tools'}</span>
       </button>
     </nav>
   );

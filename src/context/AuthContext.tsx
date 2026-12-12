@@ -22,6 +22,7 @@ interface AuthContextType {
   signupTeacher: (payload: any) => Promise<void>;
   loginStudent: (identifier: string, pass: string) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAllDevices: () => Promise<void>;
   changePassword: (payload: { current_password?: string; new_password: string; confirm_password?: string }) => Promise<void>;
   refreshAuth: () => Promise<void>;
   setMustChangePassword: (val: boolean) => void;
@@ -252,6 +253,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearSessionState();
   };
 
+  // Sign out from all active devices & browsers by bumping server/local session_version
+  const logoutAllDevices = async () => {
+    authSeqRef.current += 1;
+    try {
+      await api.logoutAllDevices();
+    } catch {
+      // Even if network call fails cleanly after revoking local token, ensure session clears
+    } finally {
+      clearSessionState();
+    }
+  };
+
   const changePassword = async (payload: {
     current_password?: string;
     new_password: string;
@@ -291,6 +304,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signupTeacher,
         loginStudent,
         logout,
+        logoutAllDevices,
         changePassword,
         refreshAuth,
         setMustChangePassword,

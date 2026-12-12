@@ -12,6 +12,7 @@ import {
   Copy,
   Check,
   Eye,
+  EyeOff,
   Lock,
   Download,
   AlertCircle,
@@ -26,6 +27,7 @@ import {
   Trash2,
   FileSpreadsheet,
   IdCard,
+  FileKey2,
 } from 'lucide-react';
 import { BulkCsvImportModal } from './BulkCsvImportModal';
 import { AdmitCardConfigModal } from './AdmitCardConfigModal';
@@ -57,6 +59,10 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
   const [studentToDelete, setStudentToDelete] = useState<StudentProfile | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [passwordPreviewStudent, setPasswordPreviewStudent] = useState<StudentProfile | null>(null);
+  const [showRosterPassword, setShowRosterPassword] = useState(true);
+  const [copiedUpdatedPass, setCopiedUpdatedPass] = useState(false);
+  const [showDetailPassword, setShowDetailPassword] = useState(false);
 
   // Add student form state
   const [formData, setFormData] = useState({
@@ -156,6 +162,29 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
     try {
       const res = await api.teacher.resetStudentPassword(student.id);
       setResetCredentials(res);
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === student.id
+            ? { ...s, student_updated_password: undefined, password_updated_at: undefined }
+            : s
+        )
+      );
+      setSelectedStudentDetail((prev: any) =>
+        prev?.student?.id === student.id
+          ? {
+              ...prev,
+              student: {
+                ...prev.student,
+                student_updated_password: undefined,
+                password_updated_at: undefined,
+              },
+            }
+          : prev
+      );
+      if (passwordPreviewStudent?.id === student.id) {
+        setPasswordPreviewStudent(null);
+      }
+      void loadStudents();
     } catch (err: any) {
       alert(err.message || 'Password reset failed');
     }
@@ -174,10 +203,21 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
 
   const handleViewDetail = async (studentId: string) => {
     try {
+      setShowDetailPassword(false);
       const detail = await api.teacher.getStudentDetail(studentId);
       setSelectedStudentDetail(detail);
     } catch (err: any) {
       alert(err.message || 'Failed to fetch student details');
+    }
+  };
+
+  const handleCopyUpdatedPassword = async (pwd: string) => {
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setCopiedUpdatedPass(true);
+      setTimeout(() => setCopiedUpdatedPass(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
     }
   };
 
@@ -400,6 +440,31 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
                           className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPasswordPreviewStudent(student);
+                            setShowRosterPassword(true);
+                            setCopiedUpdatedPass(false);
+                          }}
+                          title={
+                            student.student_updated_password
+                              ? 'View Student Updated Password'
+                              : 'Updated Password (Not set by student yet)'
+                          }
+                          aria-label={`View updated password for ${student.name}`}
+                          className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+                            student.student_updated_password
+                              ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+                          }`}
+                        >
+                          <FileKey2 className="w-3.5 h-3.5" />
+                          {student.student_updated_password && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                          )}
                         </button>
 
                         <button
@@ -943,6 +1008,58 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Parent Phone</span>
                       <p className="font-semibold text-slate-800">{detailStudent.parent_phone || 'Not provided'}</p>
                     </div>
+                    <div className="sm:col-span-2 lg:col-span-3 p-3 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                          Updated Portal Password (Student Self-Updated)
+                        </span>
+                        {detailStudent.student_updated_password ? (
+                          <div className="flex flex-wrap items-center gap-2 mt-1">
+                            <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+                              {showDetailPassword
+                                ? detailStudent.student_updated_password
+                                : '••••••••'}
+                            </span>
+                            {detailStudent.password_updated_at && (
+                              <span className="text-[10px] text-slate-500">
+                                Updated on{' '}
+                                {new Date(detailStudent.password_updated_at).toLocaleString([], {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Not updated yet (student is still on temporary password).
+                          </p>
+                        )}
+                      </div>
+                      {detailStudent.student_updated_password && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowDetailPassword((v) => !v)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                          >
+                            {showDetailPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                            <span>{showDetailPassword ? 'Hide' : 'Show'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyUpdatedPassword(detailStudent.student_updated_password)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            {copiedUpdatedPass ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedUpdatedPass ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <div className="sm:col-span-2 lg:col-span-3">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Residential Address</span>
                       <p className="font-semibold text-slate-800">{detailStudent.address || 'Not provided'}</p>
@@ -999,6 +1116,131 @@ export const StudentManagement: React.FC<StudentManagementProps> = ({ initialDet
           </div>
         );
       })()}
+      {/* 3B. STUDENT UPDATED PASSWORD QUICK VIEW MODAL */}
+      {passwordPreviewStudent && (
+        <div
+          id="student-updated-password-backdrop"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+          <div
+            id="student-updated-password-modal"
+            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95"
+          >
+            <div className="p-5 bg-gradient-to-r from-indigo-900 to-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <FileKey2 className="w-4 h-4 text-emerald-300" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold">Student Updated Password</h3>
+                  <p className="text-[11px] text-indigo-200">
+                    {passwordPreviewStudent.name} • {passwordPreviewStudent.student_id}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordPreviewStudent(null)}
+                className="p-1 rounded-lg text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Student:</span>
+                  <span className="font-bold text-slate-900">{passwordPreviewStudent.name}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Class &amp; Roll:</span>
+                  <span className="font-semibold text-slate-800">
+                    {passwordPreviewStudent.class_name} - Sec {passwordPreviewStudent.section} (Roll #{passwordPreviewStudent.roll_number})
+                  </span>
+                </div>
+              </div>
+
+              {passwordPreviewStudent.student_updated_password ? (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      Updated Password
+                    </span>
+                    {passwordPreviewStudent.password_updated_at && (
+                      <span className="text-[10px] text-emerald-700 font-medium">
+                        {new Date(passwordPreviewStudent.password_updated_at).toLocaleString([], {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 bg-white border border-emerald-300 rounded-xl px-3.5 py-2.5">
+                    <span className="font-mono text-sm font-extrabold text-slate-900 select-all break-all">
+                      {showRosterPassword ? passwordPreviewStudent.student_updated_password : '••••••••'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowRosterPassword((v) => !v)}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        title={showRosterPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showRosterPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyUpdatedPassword(passwordPreviewStudent.student_updated_password!)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        {copiedUpdatedPass ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedUpdatedPass ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+                  <p className="text-amber-900 font-semibold">
+                    Password not updated by student yet.
+                  </p>
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    This student has not set a new personal password yet and is still using their temporary password. Once the student updates their password, it will appear here automatically.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = passwordPreviewStudent;
+                      setPasswordPreviewStudent(null);
+                      void handleResetPassword(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Generate New Temp Password</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPasswordPreviewStudent(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 4. PERMANENT DELETE STUDENT CONFIRMATION MODAL */}
       {studentToDelete && (
         <div

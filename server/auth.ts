@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
-import { Role } from '../src/types';
+import { LoginActivityEntry, Role, User } from '../src/types';
 import { getDB } from './db.ts';
 import { SchoolFeatureKey, normalizeFeatureKeys } from '../src/utils/featureFlags.ts';
 
@@ -16,6 +16,8 @@ export interface TokenPayload {
   studentDocId?: string;
   email: string;
   name: string;
+  sessionVersion?: number;
+  sessionId?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -59,6 +61,15 @@ export async function authenticateToken(
 
     if (!dbUser) {
       res.status(401).json({ error: 'Account no longer exists. Please sign up or log in again.' });
+      return;
+    }
+
+    const activeSessionVersion = dbUser.session_version || 1;
+    const tokenSessionVersion = decoded.sessionVersion ?? 1;
+    if (tokenSessionVersion !== activeSessionVersion) {
+      res.status(401).json({
+        error: 'This session was signed out from another device. Please sign in again.',
+      });
       return;
     }
 
@@ -199,6 +210,98 @@ export function resolveRequestAcademyId(req: AuthenticatedRequest): string | nul
   return ownerTeacher?.academy_id || student.teacher_id || null;
 }
 
+export function parseUserAgentSummary(req: Request): {
+  device_label: string;
+  browser: string;
+  os: string;
+  device_type: 'Mobile' | 'Tablet' | 'Desktop';
+  ip_address: string;
+} {
+  const ua = String(req.headers['user-agent'] || '');
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const rawIp = forwarded || req.ip || req.socket?.remoteAddress || 'Local Network';
+  const ip_address = rawIp.replace(/^::ffff:/, '');
+
+  let os = 'Unknown OS';
+  if (/android/i.test(ua)) os = 'Android';
+  else if (/iphone|ipad|ipod/i.test(ua)) os = 'iOS';
+  else if (/windows/i.test(ua)) os = 'Windows';
+  else if (/mac os x|macintosh/i.test(ua)) os = 'macOS';
+  else if (/cros/i.test(ua)) os = 'ChromeOS';
+  else if (/linux/i.test(ua)) os = 'Linux';
+  else if (/node|curl|postman|playwright/i.test(ua)) os = 'Automated Client';
+
+  let browser = 'Web Browser';
+  if (/edg\//i.test(ua)) browser = 'Microsoft Edge';
+  else if (/opr\//i.test(ua) || /opera/i.test(ua)) browser = 'Opera';
+  else if (/chrome|crios/i.test(ua)) browser = 'Chrome';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+  else if (/safari/i.test(ua)) browser = 'Safari';
+  else if (/node|fetch/i.test(ua)) browser = 'API Client';
+
+  const device_type: 'Mobile' | 'Tablet' | 'Desktop' = /ipad|tablet/i.test(ua)
+    ? 'Tablet'
+    : /mobile|iphone|android/i.test(ua)
+    ? 'Mobile'
+    : 'Desktop';
+
+  const device_label = `${os} • ${browser} (${device_type})`;
+  return { device_label, browser, os, device_type, ip_address };
+}
+
+export function recordUserLoginActivity(
+  req: Request,
+  user: User,
+  params: {
+    loginId?: string;
+    academyId?: string;
+    academyName?: string;
+    authMethod?: 'password' | 'signup';
+  }
+): LoginActivityEntry {
+  const db = getDB();
+  if (!Array.isArray(db.login_activities)) {
+    db.login_activities = [];
+  }
+  const now = new Date().toISOString();
+  const uaInfo = parseUserAgentSummary(req);
+  user.session_version = user.session_version || 1;
+  user.last_login_at = now;
+
+  const upperRole = (user.role || '').toUpperCase();
+  const resolvedRole: 'TEACHER' | 'STUDENT' | 'ADMIN' = isSuperAdminEmail(user.email)
+    ? 'ADMIN'
+    : upperRole === 'TEACHER'
+    ? 'TEACHER'
+    : 'STUDENT';
+
+  const entry: LoginActivityEntry = {
+    id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    user_id: user.id,
+    role: resolvedRole,
+    user_name: user.name,
+    user_email: user.email,
+    login_id: params.loginId,
+    academy_id: params.academyId,
+    academy_name: params.academyName,
+    device_label: uaInfo.device_label,
+    browser: uaInfo.browser,
+    os: uaInfo.os,
+    device_type: uaInfo.device_type,
+    ip_address: uaInfo.ip_address,
+    auth_method: params.authMethod || 'password',
+    session_version: user.session_version,
+    revoked: false,
+    logged_in_at: now,
+  };
+
+  db.login_activities.unshift(entry);
+  if (db.login_activities.length > 2500) {
+    db.login_activities = db.login_activities.slice(0, 2500);
+  }
+  return entry;
+}
+
 export function requireAcademyFeature(feature: SchoolFeatureKey) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     const academyId = resolveRequestAcademyId(req);
@@ -211,3 +314,4 @@ export function requireAcademyFeature(feature: SchoolFeatureKey) {
     next();
   };
 }
+

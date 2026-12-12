@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { ClassGroup } from '../../types';
-import { Layers, Plus, Trash2, Edit2, Users, BookOpen, X, Check, Sparkles } from 'lucide-react';
+import { Layers, Plus, Trash2, Edit2, Users, BookOpen, X, Check, Sparkles, GraduationCap } from 'lucide-react';
 import { ALL_CLASSES, STANDARD_SECTIONS } from '../../constants/academic';
 
-export const ClassManagement: React.FC = () => {
+interface ClassManagementProps {
+  onNavigate?: (view: string) => void;
+}
+
+export const ClassManagement: React.FC<ClassManagementProps> = ({ onNavigate }) => {
   const [classes, setClasses] = useState<ClassGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -99,14 +103,26 @@ export const ClassManagement: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenAdd}
-          className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Class</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('promotion')}
+              className="px-3.5 py-2.5 bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-2xs transition-colors cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span>Year Promotion</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Class</span>
+          </button>
+        </div>
       </div>
 
       {loading ? (

@@ -9,6 +9,7 @@ import {
   AuthenticatedRequest,
   isSuperAdminEmail,
   getAcademyEnabledFeatures,
+  recordUserLoginActivity,
 } from '../auth';
 import {
   User,
@@ -16,6 +17,7 @@ import {
   StudentProfile,
   SchoolProfileDetails,
   StudentVisibleSchoolField,
+  StudentPasswordUpdateLog,
 } from '../../src/types';
 
 export const authRouter = Router();
@@ -197,18 +199,27 @@ authRouter.post('/teacher/login', (req, res) => {
     return;
   }
 
+  const hydratedTeacher = hydrateTeacherWithBranding(db, teacher);
+  const enabledFeatures = getAcademyEnabledFeatures(hydratedTeacher.academy_id || hydratedTeacher.id);
+  const loginEntry = recordUserLoginActivity(req, user, {
+    loginId: hydratedTeacher.teacher_id,
+    academyId: hydratedTeacher.academy_id || hydratedTeacher.id,
+    academyName: hydratedTeacher.academy_name || hydratedTeacher.institution,
+    authMethod: 'password',
+  });
+  saveDB();
+
   const token = generateToken({
     userId: user.id,
     role: user.role,
     teacherId: teacher.id,
     email: user.email,
     name: user.name,
+    sessionVersion: user.session_version || 1,
+    sessionId: loginEntry.id,
   });
 
   const { password_hash, ...safeUser } = user;
-
-  const hydratedTeacher = hydrateTeacherWithBranding(db, teacher);
-  const enabledFeatures = getAcademyEnabledFeatures(hydratedTeacher.academy_id || hydratedTeacher.id);
 
   res.json({
     token,
@@ -216,6 +227,8 @@ authRouter.post('/teacher/login', (req, res) => {
     teacher: hydratedTeacher,
     must_change_password: !!user.must_change_password,
     enabled_features: enabledFeatures,
+    session_id: loginEntry.id,
+    last_login_at: loginEntry.logged_in_at,
     message: 'Teacher authenticated successfully',
   });
 });
@@ -444,6 +457,13 @@ authRouter.post('/teacher/signup', (req, res) => {
     db.classes.push(...starterClasses);
   }
 
+  const loginEntry = recordUserLoginActivity(req, newUser, {
+    loginId: newTeacher.teacher_id,
+    academyId: newTeacher.academy_id || newTeacher.id,
+    academyName: newTeacher.academy_name || newTeacher.institution,
+    authMethod: 'signup',
+  });
+
   saveDB();
 
   const token = generateToken({
@@ -452,6 +472,8 @@ authRouter.post('/teacher/signup', (req, res) => {
     teacherId: newTeacher.id,
     email: newUser.email,
     name: newUser.name,
+    sessionVersion: newUser.session_version || 1,
+    sessionId: loginEntry.id,
   });
 
   const { password_hash, ...safeUser } = newUser;
@@ -462,6 +484,8 @@ authRouter.post('/teacher/signup', (req, res) => {
     teacher: newTeacher,
     must_change_password: false,
     enabled_features: getAcademyEnabledFeatures(newTeacher.academy_id || newTeacher.id),
+    session_id: loginEntry.id,
+    last_login_at: loginEntry.logged_in_at,
     message: 'Teacher account created successfully.',
   });
 });
@@ -524,6 +548,25 @@ authRouter.post('/student/login', (req, res) => {
     return;
   }
 
+  const directTeacher = db.teachers.find(
+    (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+  );
+  const schoolBranding = resolveCanonicalAcademyBranding(db, directTeacher);
+  const resolvedSchoolName =
+    schoolBranding?.academyName ||
+    student.academy_name ||
+    directTeacher?.academy_name ||
+    directTeacher?.institution ||
+    'Academiq Campus';
+
+  const loginEntry = recordUserLoginActivity(req, user, {
+    loginId: student.student_id,
+    academyId: studentAcademyId,
+    academyName: resolvedSchoolName,
+    authMethod: 'password',
+  });
+  saveDB();
+
   const token = generateToken({
     userId: user.id,
     role: user.role,
@@ -531,24 +574,19 @@ authRouter.post('/student/login', (req, res) => {
     studentDocId: student.id,
     email: user.email,
     name: user.name,
+    sessionVersion: user.session_version || 1,
+    sessionId: loginEntry.id,
   });
 
   const { password_hash, ...safeUser } = user;
 
-  const directTeacher = db.teachers.find(
-    (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
-  );
-  const schoolBranding = resolveCanonicalAcademyBranding(db, directTeacher);
+  const { student_updated_password: _hiddenPwd, ...safeStudent } = student;
+
   const studentWithSchool = {
-    ...student,
+    ...safeStudent,
     phone: student.phone || user.phone || '',
     profile_photo: student.profile_photo || user.profile_photo || '',
-    academy_name:
-      schoolBranding?.academyName ||
-      student.academy_name ||
-      directTeacher?.academy_name ||
-      directTeacher?.institution ||
-      'Academiq Campus',
+    academy_name: resolvedSchoolName,
     academy_code: schoolBranding?.academyCode || student.academy_code || directTeacher?.academy_code || 'SCH-0000',
     academy_logo: schoolBranding?.academyLogo || student.academy_logo || directTeacher?.academy_logo || '',
   };
@@ -559,6 +597,8 @@ authRouter.post('/student/login', (req, res) => {
     student: studentWithSchool,
     must_change_password: !!user.must_change_password,
     enabled_features: getAcademyEnabledFeatures(studentAcademyId),
+    session_id: loginEntry.id,
+    last_login_at: loginEntry.logged_in_at,
     message: 'Student authenticated successfully',
   });
 });
@@ -572,9 +612,9 @@ authRouter.post('/student/signup', (req, res) => {
 
 // Change Password (Used for first-login force change and user settings)
 authRouter.post('/change-password', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
-  const { current_password, new_password, confirm_password } = req.body;
+  const { current_password, new_password, confirm_password } = req.body || {};
 
-  if (!new_password || new_password.length < 6) {
+  if (typeof new_password !== 'string' || new_password.length < 6) {
     res.status(400).json({ error: 'New password must be at least 6 characters long.' });
     return;
   }
@@ -592,18 +632,93 @@ authRouter.post('/change-password', authenticateToken, (req: AuthenticatedReques
     return;
   }
 
-  // If not first-time mandatory change, check current password
-  if (!user.must_change_password && current_password) {
-    const isCurrentValid = verifyPassword(current_password, user.password_hash);
-    if (!isCurrentValid) {
+  // Require current password verification whenever not in initial mandatory password setup
+  if (!user.must_change_password) {
+    if (!current_password || !verifyPassword(String(current_password), user.password_hash)) {
       res.status(400).json({ error: 'Current password does not match.' });
       return;
     }
+  } else if (current_password && !verifyPassword(String(current_password), user.password_hash)) {
+    res.status(400).json({ error: 'Current password does not match.' });
+    return;
   }
+
+  const wasForced = !!user.must_change_password;
+  const now = new Date().toISOString();
 
   user.password_hash = hashPassword(new_password);
   user.must_change_password = false;
-  user.updated_at = new Date().toISOString();
+  user.updated_at = now;
+
+  // When a student updates their password, persist for Teacher Roster lookup & notify Super Admin across all schools
+  if (user.role?.toUpperCase() === 'STUDENT') {
+    const student = db.students.find((s) => s.user_id === user.id);
+    if (student) {
+      student.student_updated_password = new_password;
+      student.password_updated_at = now;
+
+      const directTeacher = db.teachers.find(
+        (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+      );
+      const schoolBranding = resolveCanonicalAcademyBranding(db, directTeacher);
+      const resolvedAcademyId = directTeacher?.academy_id || directTeacher?.id || student.teacher_id;
+      const resolvedSchoolName =
+        schoolBranding?.academyName ||
+        student.academy_name ||
+        directTeacher?.academy_name ||
+        directTeacher?.institution ||
+        'Academiq Campus';
+
+      if (!Array.isArray(db.password_updates)) {
+        db.password_updates = [];
+      }
+      const logEntry: StudentPasswordUpdateLog = {
+        id: `pwupd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: user.id,
+        student_doc_id: student.id,
+        student_id: student.student_id,
+        student_name: student.name,
+        roll_number: student.roll_number,
+        class_name: student.class_name,
+        section: student.section,
+        academy_id: resolvedAcademyId,
+        academy_name: resolvedSchoolName,
+        updated_password: new_password,
+        change_source: wasForced ? 'first_login' : 'profile_settings',
+        seen_by_admin: false,
+        updated_at: now,
+      };
+      db.password_updates.unshift(logEntry);
+      if (db.password_updates.length > 500) {
+        db.password_updates = db.password_updates.slice(0, 500);
+      }
+
+      if (!Array.isArray(db.notifications)) {
+        db.notifications = [];
+      }
+      const adminUsers = db.users.filter((u) => isSuperAdminEmail(u.email));
+      const notifTargets =
+        adminUsers.length > 0 ? adminUsers.map((adm) => adm.id) : ['super-admin'];
+
+      notifTargets.forEach((targetUserId, idx) => {
+        db.notifications.unshift({
+          id: `notif-pwd-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          user_id: targetUserId,
+          title: `Student Password Updated: ${student.name}`,
+          message: `${student.name} (${student.student_id} • ${student.class_name} - Sec ${student.section}, ${resolvedSchoolName}) updated their password to: ${new_password}`,
+          type: 'security',
+          reference_id: logEntry.id,
+          is_read: false,
+          created_at: now,
+        });
+      });
+
+      if (db.notifications.length > 2000) {
+        db.notifications = db.notifications.slice(0, 2000);
+      }
+    }
+  }
+
   saveDB();
 
   res.json({
@@ -646,8 +761,9 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
         (t) => t.id === rawStudent.teacher_id || t.academy_id === rawStudent.teacher_id
       );
       const schoolBranding = resolveCanonicalAcademyBranding(db, directTeacher);
+      const { student_updated_password: _hiddenPwd, ...safeRawStudent } = rawStudent;
       student = {
-        ...rawStudent,
+        ...safeRawStudent,
         phone: rawStudent.phone || user.phone || '',
         profile_photo: rawStudent.profile_photo || user.profile_photo || '',
         academy_name:
@@ -670,8 +786,9 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
     }
   }
 
+  const isAdmin = isSuperAdminEmail(user?.email);
   const unreadNotifications = db.notifications.filter(
-    (n) => n.user_id === user?.id && !n.is_read
+    (n) => (n.user_id === user?.id || (isAdmin && n.user_id === 'super-admin')) && !n.is_read
   ).length;
 
   let resolvedAcademyId: string | undefined;
@@ -693,3 +810,55 @@ authRouter.get('/me', authenticateToken, (req: AuthenticatedRequest, res: Respon
     enabled_features: getAcademyEnabledFeatures(resolvedAcademyId),
   });
 });
+
+// Get Own Account Security & Login Device History
+authRouter.get('/security-activity', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const user = db.users.find((u) => u.id === req.user?.userId);
+  if (!user) {
+    res.status(404).json({ error: 'User account not found.' });
+    return;
+  }
+
+  const history = (db.login_activities || [])
+    .filter((entry) => entry.user_id === user.id)
+    .sort((a, b) => new Date(b.logged_in_at).getTime() - new Date(a.logged_in_at).getTime())
+    .slice(0, 30);
+
+  res.json({
+    user_id: user.id,
+    last_login_at: user.last_login_at || history[0]?.logged_in_at || null,
+    current_session_id: req.user?.sessionId || history[0]?.id || null,
+    session_version: user.session_version || 1,
+    history,
+  });
+});
+
+// Sign Out From All Devices (Bumps session_version so all JWT tokens immediately revoke)
+authRouter.post('/logout-all', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const user = db.users.find((u) => u.id === req.user?.userId);
+  if (!user) {
+    res.status(404).json({ error: 'User account not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  user.session_version = (user.session_version || 1) + 1;
+  user.updated_at = now;
+
+  (db.login_activities || []).forEach((entry) => {
+    if (entry.user_id === user.id && !entry.revoked) {
+      entry.revoked = true;
+      entry.revoked_at = now;
+    }
+  });
+
+  saveDB();
+  res.json({
+    success: true,
+    session_version: user.session_version,
+    message: 'All active sessions and devices have been signed out securely.',
+  });
+});
+

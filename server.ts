@@ -160,11 +160,40 @@ async function startServer() {
 
   // Vite integration in dev, Static serving in production
   if (process.env.NODE_ENV !== 'production') {
+    const enableHmr = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: enableHmr ? undefined : false,
+      },
       appType: 'spa',
     });
+
+    if (!enableHmr) {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (!transformed?.code) {
+            next();
+            return;
+          }
+          const patchedCode = transformed.code.replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket connection disabled */'
+          );
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'application/javascript; charset=utf-8',
+              'Cache-Control': 'no-cache',
+            })
+            .send(patchedCode);
+        } catch {
+          next();
+        }
+      });
+    }
 
     app.use(async (req, res, next) => {
       if (!isHtmlPageRequest(req)) {

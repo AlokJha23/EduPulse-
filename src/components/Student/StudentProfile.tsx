@@ -18,8 +18,19 @@ import {
 } from 'lucide-react';
 import { readImageFileAsDataUrl } from '../../utils/imageUpload';
 import { generateAdmitCardPDF, generateStudentIdCardsPDF } from '../../utils/cardPdfExport';
+import { SecurityActivityPanel } from '../Common/SecurityActivityPanel';
 
-export const StudentProfile: React.FC = () => {
+interface StudentProfileProps {
+  onOpenLegalHelp?: (tab?: 'privacy' | 'terms' | 'help') => void;
+  onOpenFeedback?: () => void;
+  onReplayTour?: () => void;
+}
+
+export const StudentProfile: React.FC<StudentProfileProps> = ({
+  onOpenLegalHelp,
+  onOpenFeedback,
+  onReplayTour,
+}) => {
   const { user, student, changePassword, refreshAuth, hasFeature } = useAuth();
   const canIdAdmitCards = hasFeature('id_admit_cards');
   const [admitConfigs, setAdmitConfigs] = useState<any[]>([]);
@@ -561,6 +572,14 @@ export const StudentProfile: React.FC = () => {
           </form>
         </div>
       </div>
+
+      {/* Account Security, Device History, Theme, Language & App Install */}
+      <SecurityActivityPanel
+        onOpenLegalHelp={onOpenLegalHelp}
+        onOpenFeedback={onOpenFeedback}
+        onReplayTour={onReplayTour}
+      />
     </div>
   );
 };
+

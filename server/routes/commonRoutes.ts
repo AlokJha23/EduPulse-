@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { getDB, saveDB } from '../db';
-import { authenticateToken, AuthenticatedRequest } from '../auth';
-import { Doubt, DoubtAttachment, DoubtReply } from '../../src/types';
+import { authenticateToken, AuthenticatedRequest, isSuperAdminEmail, parseUserAgentSummary } from '../auth';
+import { Doubt, DoubtAttachment, DoubtReply, UserFeedbackItem } from '../../src/types';
 
 export const commonRouter = Router();
 
@@ -145,14 +145,20 @@ function normalizeAttachments(raw: unknown): DoubtAttachment[] {
 commonRouter.get('/notifications', (req: AuthenticatedRequest, res: Response) => {
   const db = getDB();
   const userId = req.user?.userId;
-  const userNotifs = db.notifications.filter((n) => n.user_id === userId);
+  const isAdmin = isSuperAdminEmail(req.user?.email);
+  const userNotifs = db.notifications.filter(
+    (n) => n.user_id === userId || (isAdmin && n.user_id === 'super-admin')
+  );
   res.json(userNotifs.slice().reverse());
 });
 
 commonRouter.post('/notifications/:id/read', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
   const db = getDB();
-  const notif = db.notifications.find((n) => n.id === id && n.user_id === req.user?.userId);
+  const isAdmin = isSuperAdminEmail(req.user?.email);
+  const notif = db.notifications.find(
+    (n) => n.id === id && (n.user_id === req.user?.userId || (isAdmin && n.user_id === 'super-admin'))
+  );
   if (notif) {
     notif.is_read = true;
     saveDB();
@@ -162,8 +168,9 @@ commonRouter.post('/notifications/:id/read', (req: AuthenticatedRequest, res: Re
 
 commonRouter.post('/notifications/read-all', (req: AuthenticatedRequest, res: Response) => {
   const db = getDB();
+  const isAdmin = isSuperAdminEmail(req.user?.email);
   db.notifications.forEach((n) => {
-    if (n.user_id === req.user?.userId) {
+    if (n.user_id === req.user?.userId || (isAdmin && n.user_id === 'super-admin')) {
       n.is_read = true;
     }
   });
@@ -764,3 +771,98 @@ commonRouter.get('/search', (req: AuthenticatedRequest, res: Response) => {
 
   res.json({ results });
 });
+
+// =============================================================================
+// User Feedback & Bug Report Submissions
+// =============================================================================
+commonRouter.post('/feedback', (req: AuthenticatedRequest, res: Response) => {
+  const { category, rating, subject, message, current_view } = req.body || {};
+  if (!subject || !String(subject).trim() || !message || !String(message).trim()) {
+    res.status(400).json({ error: 'Please provide both a subject and feedback message.' });
+    return;
+  }
+
+  const db = getDB();
+  const user = db.users.find((u) => u.id === req.user?.userId);
+  const teacher = getRequestTeacher(req);
+  const student = getRequestStudent(req);
+  const ua = parseUserAgentSummary(req);
+
+  let academyId: string | undefined;
+  let academyName: string | undefined;
+  if (teacher) {
+    academyId = teacher.academy_id || teacher.id;
+    academyName = teacher.academy_name || teacher.institution;
+  } else if (student) {
+    const ownerTeacher = db.teachers.find(
+      (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+    );
+    academyId = ownerTeacher?.academy_id || student.teacher_id;
+    academyName = student.academy_name || ownerTeacher?.academy_name || ownerTeacher?.institution;
+  }
+
+  const normalizedCat: UserFeedbackItem['category'] =
+    category === 'bug' || category === 'feature' || category === 'ui_theme' ? category : 'general';
+  const upperRole = (user?.role || req.user?.role || '').toUpperCase();
+  const userRole: UserFeedbackItem['user_role'] = isSuperAdminEmail(user?.email || req.user?.email)
+    ? 'ADMIN'
+    : upperRole === 'TEACHER'
+    ? 'TEACHER'
+    : 'STUDENT';
+
+  const now = new Date().toISOString();
+  const item: UserFeedbackItem = {
+    id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    user_id: user?.id || req.user?.userId,
+    user_name: teacher?.name || student?.name || user?.name || req.user?.name || 'User',
+    user_email: user?.email || req.user?.email || '',
+    user_role: userRole,
+    academy_id: academyId,
+    academy_name: academyName,
+    category: normalizedCat,
+    rating: typeof rating === 'number' && rating >= 1 && rating <= 5 ? rating : undefined,
+    subject: String(subject).trim().slice(0, 140),
+    message: String(message).trim().slice(0, 2000),
+    current_view: current_view ? String(current_view).trim().slice(0, 60) : undefined,
+    device_label: ua.device_label,
+    status: 'open',
+    created_at: now,
+    updated_at: now,
+  };
+
+  if (!Array.isArray(db.feedback_reports)) {
+    db.feedback_reports = [];
+  }
+  db.feedback_reports.unshift(item);
+
+  // Notify platform owner account
+  const adminUsers = db.users.filter((u) => isSuperAdminEmail(u.email));
+  adminUsers.forEach((adm) => {
+    db.notifications.unshift({
+      id: `notif-fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: adm.id,
+      title: `New ${normalizedCat === 'bug' ? 'Bug Report' : 'Feedback'}: ${item.subject}`,
+      message: `${item.user_name} (${item.academy_name || item.user_role}) submitted feedback.`,
+      type: 'announcement',
+      reference_id: item.id,
+      is_read: false,
+      created_at: now,
+    });
+  });
+
+  saveDB();
+  res.status(201).json({
+    success: true,
+    feedback: item,
+    message: 'Thank you! Your feedback has been submitted successfully.',
+  });
+});
+
+commonRouter.get('/feedback/my', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const list = (db.feedback_reports || [])
+    .filter((f) => f.user_id && f.user_id === req.user?.userId)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  res.json({ feedback: list });
+});
+

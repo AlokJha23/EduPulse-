@@ -13,6 +13,8 @@ export interface User {
   must_change_password?: boolean;
   force_password_change?: boolean;
   is_active: boolean;
+  session_version?: number;
+  last_login_at?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -138,6 +140,8 @@ export interface StudentProfile {
   profile_photo?: string;
   is_active: boolean;
   created_at: string;
+  student_updated_password?: string;
+  password_updated_at?: string;
   academy_name?: string;
   academy_code?: string;
   academy_logo?: string;
@@ -465,7 +469,7 @@ export interface NotificationItem {
   user_id: string;
   title: string;
   message: string;
-  type: 'assignment' | 'material' | 'test' | 'announcement' | 'marks' | 'attendance' | 'doubt';
+  type: 'assignment' | 'material' | 'test' | 'announcement' | 'marks' | 'attendance' | 'doubt' | 'security';
   reference_id?: string;
   is_read: boolean;
   created_at: string;
@@ -478,6 +482,8 @@ export interface AuthResponse {
   student?: StudentProfile;
   must_change_password?: boolean;
   enabled_features?: SchoolFeatureKey[];
+  session_id?: string;
+  last_login_at?: string;
 }
 
 export interface QuestionBankItem {
@@ -700,4 +706,252 @@ export interface GalleryPhoto {
   created_at: string;
 }
 
+export type BadgeCategory =
+  | 'attendance_90'
+  | 'timely_homework'
+  | 'test_accuracy'
+  | 'class_topper'
+  | 'daily_streak'
+  | 'custom';
+
+export interface StudentBadgeAward {
+  id: string;
+  academy_id: string;
+  class_name: string;
+  batch_name?: string;
+  badge_key: BadgeCategory;
+  badge_title: string;
+  badge_icon?: 'crown' | 'calendar' | 'check' | 'target' | 'flame' | 'star' | 'trophy';
+  student_id: string;
+  student_code?: string;
+  student_name: string;
+  student_photo?: string;
+  reason: string;
+  metric_value?: string;
+  is_current: boolean;
+  is_auto?: boolean;
+  awarded_by_id: string;
+  awarded_by_name: string;
+  awarded_at: string;
+  replaced_at?: string;
+  replaced_by_student_id?: string;
+  replaced_by_student_name?: string;
+}
+
+export interface StudentLeaderboardEntry {
+  student_id: string;
+  student_code: string;
+  name: string;
+  profile_photo?: string;
+  class_name: string;
+  section: string;
+  batch_name?: string;
+  attendance_pct: number;
+  attendance_present: number;
+  attendance_total: number;
+  timely_homework_pct: number;
+  timely_homework_count: number;
+  total_homework_count: number;
+  test_accuracy_pct: number;
+  tests_taken: number;
+  streak_days: number;
+  points: number;
+  rank: number;
+  badges: StudentBadgeAward[];
+  eligible_milestones: BadgeCategory[];
+}
+
+export interface ClassmateMember {
+  id: string;
+  student_id: string;
+  name: string;
+  profile_photo?: string;
+  class_name: string;
+  section: string;
+  batch_name?: string;
+  badges: StudentBadgeAward[];
+}
+
+export interface StudyExamTarget {
+  id: string;
+  student_id: string;
+  academy_id?: string;
+  exam_name: string;
+  subject: string;
+  exam_date: string; // YYYY-MM-DD
+  daily_goal_minutes?: number;
+  notes?: string;
+  created_at: string;
+}
+
+export interface StudyChecklistTask {
+  id: string;
+  student_id: string;
+  academy_id?: string;
+  exam_id?: string;
+  title: string;
+  subject: string;
+  chapter?: string;
+  planned_date: string; // YYYY-MM-DD
+  priority: 'high' | 'normal';
+  target_pomodoros: number;
+  completed_pomodoros: number;
+  completed: boolean;
+  completed_at?: string;
+  created_at: string;
+}
+
+export interface StudyFocusSession {
+  id: string;
+  student_id: string;
+  academy_id?: string;
+  task_id?: string;
+  task_title?: string;
+  subject: string;
+  mode: 'focus' | 'short_break' | 'long_break';
+  duration_minutes: number;
+  date: string; // YYYY-MM-DD
+  completed_at: string;
+}
+
+export interface StudyPlannerStats {
+  streak_days: number;
+  longest_streak: number;
+  today_focus_minutes: number;
+  today_pomodoros: number;
+  weekly_focus_minutes: number;
+  total_focus_minutes: number;
+  today_tasks_done: number;
+  today_tasks_total: number;
+  daily_goal_minutes: number;
+  weekly_bars: Array<{
+    date: string;
+    label: string;
+    minutes: number;
+    pomodoros: number;
+  }>;
+}
+
+export interface StudyPlannerData {
+  exams: StudyExamTarget[];
+  tasks: StudyChecklistTask[];
+  sessions: StudyFocusSession[];
+  stats: StudyPlannerStats;
+}
+
+export type PromotionDecision = 'promote' | 'retain' | 'graduate';
+
+export interface ArchivedStudentAcademicSnapshot {
+  student_doc_id: string;
+  student_id: string;
+  name: string;
+  roll_number: string;
+  previous_class: string;
+  previous_section: string;
+  previous_batch?: string;
+  new_class: string;
+  new_section?: string;
+  new_batch?: string;
+  decision: PromotionDecision;
+  overall_marks_percentage: number;
+  overall_letter_grade: string;
+  cbt_avg_percentage: number;
+  attendance_percentage: number;
+  present_days: number;
+  absent_days: number;
+  late_days: number;
+  leave_days: number;
+  total_attendance_days: number;
+  archived_marks: AcademicMarkEntry[];
+  archived_test_results: TestResult[];
+  archived_attendance: AttendanceRecord[];
+  archived_badges: StudentBadgeAward[];
+}
+
+export interface AcademicArchiveBatch {
+  id: string;
+  academy_id: string;
+  academy_name: string;
+  closing_academic_year: string;
+  next_academic_year: string;
+  from_class: string;
+  to_class: string;
+  promoted_at: string;
+  promoted_by_id: string;
+  promoted_by_name: string;
+  total_processed: number;
+  promoted_count: number;
+  retained_count: number;
+  graduated_count: number;
+  records_cleared_for_new_session: boolean;
+  student_snapshots: ArchivedStudentAcademicSnapshot[];
+}
+
+export interface StudentArchiveRecord {
+  archive_batch_id: string;
+  academy_name: string;
+  closing_academic_year: string;
+  next_academic_year: string;
+  promoted_at: string;
+  promoted_by_name: string;
+  snapshot: ArchivedStudentAcademicSnapshot;
+}
+
+export interface LoginActivityEntry {
+  id: string;
+  user_id: string;
+  role: 'TEACHER' | 'STUDENT' | 'ADMIN';
+  user_name: string;
+  user_email: string;
+  login_id?: string;
+  academy_id?: string;
+  academy_name?: string;
+  device_label: string;
+  browser: string;
+  os: string;
+  device_type: 'Mobile' | 'Tablet' | 'Desktop';
+  ip_address: string;
+  auth_method: 'password' | 'signup';
+  session_version: number;
+  revoked?: boolean;
+  revoked_at?: string;
+  logged_in_at: string;
+}
+
+export interface UserFeedbackItem {
+  id: string;
+  user_id?: string;
+  user_name: string;
+  user_email?: string;
+  user_role: 'TEACHER' | 'STUDENT' | 'ADMIN' | 'GUEST';
+  academy_id?: string;
+  academy_name?: string;
+  category: 'bug' | 'feature' | 'ui_theme' | 'general';
+  rating?: number;
+  subject: string;
+  message: string;
+  current_view?: string;
+  device_label?: string;
+  status: 'open' | 'reviewed' | 'resolved';
+  admin_note?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface StudentPasswordUpdateLog {
+  id: string;
+  user_id: string;
+  student_doc_id: string;
+  student_id: string;
+  student_name: string;
+  roll_number?: string;
+  class_name: string;
+  section: string;
+  academy_id?: string;
+  academy_name?: string;
+  updated_password: string;
+  change_source: 'first_login' | 'profile_settings';
+  seen_by_admin?: boolean;
+  updated_at: string;
+}
 

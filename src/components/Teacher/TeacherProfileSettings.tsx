@@ -20,8 +20,19 @@ import {
 } from 'lucide-react';
 import { COMMON_SUBJECTS } from '../../constants/academic';
 import { readImageFileAsDataUrl } from '../../utils/imageUpload';
+import { SecurityActivityPanel } from '../Common/SecurityActivityPanel';
 
-export const TeacherProfileSettings: React.FC = () => {
+interface TeacherProfileSettingsProps {
+  onOpenLegalHelp?: (tab?: 'privacy' | 'terms' | 'help') => void;
+  onOpenFeedback?: () => void;
+  onReplayTour?: () => void;
+}
+
+export const TeacherProfileSettings: React.FC<TeacherProfileSettingsProps> = ({
+  onOpenLegalHelp,
+  onOpenFeedback,
+  onReplayTour,
+}) => {
   const { user, teacher, changePassword, refreshAuth } = useAuth();
 
   // Profile Edit State
@@ -507,6 +518,14 @@ export const TeacherProfileSettings: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Account Security, Device History, Theme, Language & App Install */}
+      <SecurityActivityPanel
+        onOpenLegalHelp={onOpenLegalHelp}
+        onOpenFeedback={onOpenFeedback}
+        onReplayTour={onReplayTour}
+      />
     </div>
   );
 };
+

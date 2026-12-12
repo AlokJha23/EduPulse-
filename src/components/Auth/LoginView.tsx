@@ -24,6 +24,8 @@ import {
   Image as ImageIcon,
   ChevronDown,
   ChevronUp,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { readImageFileAsDataUrl } from '../../utils/imageUpload';
 import {
@@ -34,6 +36,9 @@ import {
   sanitizeHref,
 } from '../../utils/urlValidation';
 import { openCookiePreferencesModal } from '../Common/CookieConsentBanner';
+import { usePreferences } from '../../context/PreferencesContext';
+import { PWAInstallButton } from '../Common/PWAInstallButton';
+import { LegalHelpModal, LegalHelpTab } from '../Common/LegalHelpModal';
 
 type TabMode = 'teacher_login' | 'student_login' | 'teacher_signup' | 'student_signup';
 
@@ -49,6 +54,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialRole }) => {
     authError,
     clearAuthError,
   } = useAuth();
+  const { isDark, toggleTheme, language, toggleLanguage, t } = usePreferences();
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalHelpTab>('privacy');
+
+  const openLegal = (nextTab: LegalHelpTab) => {
+    setLegalTab(nextTab);
+    setLegalModalOpen(true);
+  };
 
   const [tab, setTab] = useState<TabMode>(
     initialRole === 'STUDENT' ? 'student_login' : 'teacher_login'
@@ -315,9 +328,32 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialRole }) => {
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 text-xs text-slate-200 glass-dark-card px-3.5 py-1.5 rounded-full">
-          <ShieldCheck className="w-4 h-4 text-emerald-300" />
-          <span>Role-Based Secure Portal</span>
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <PWAInstallButton variant="dark" />
+
+          <button
+            type="button"
+            onClick={toggleLanguage}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl glass-dark-card text-xs font-bold text-slate-100 hover:border-white/35 transition-colors cursor-pointer"
+            title={language === 'hi' ? 'Switch to English' : 'हिन्दी में बदलें'}
+          >
+            <span>{language === 'hi' ? 'हिं → EN' : 'EN → हिं'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-2 rounded-xl glass-dark-card text-slate-100 hover:border-white/35 transition-colors cursor-pointer"
+            title={isDark ? t('nav.lightMode') : t('nav.darkMode')}
+            aria-label={isDark ? t('nav.lightMode') : t('nav.darkMode')}
+          >
+            {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-indigo-200" />}
+          </button>
+
+          <div className="hidden md:flex items-center gap-2 text-xs text-slate-200 glass-dark-card px-3.5 py-1.5 rounded-full">
+            <ShieldCheck className="w-4 h-4 text-emerald-300" />
+            <span>{language === 'hi' ? 'सुरक्षित स्कूल पोर्टल' : 'Role-Based Secure Portal'}</span>
+          </div>
         </div>
       </header>
 
@@ -1230,6 +1266,30 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialRole }) => {
           <span aria-hidden="true">·</span>
           <button
             type="button"
+            onClick={() => openLegal('privacy')}
+            className="text-indigo-200 hover:text-white underline underline-offset-2 cursor-pointer"
+          >
+            {t('footer.privacy')}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => openLegal('terms')}
+            className="text-indigo-200 hover:text-white underline underline-offset-2 cursor-pointer"
+          >
+            {t('footer.terms')}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => openLegal('help')}
+            className="text-indigo-200 hover:text-white underline underline-offset-2 cursor-pointer"
+          >
+            {t('footer.helpFaq')}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
             onClick={() => openCookiePreferencesModal()}
             className="text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
           >
@@ -1237,6 +1297,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialRole }) => {
           </button>
         </p>
       </footer>
+
+      <LegalHelpModal
+        open={legalModalOpen}
+        initialTab={legalTab}
+        onClose={() => setLegalModalOpen(false)}
+      />
     </div>
   );
 };
+

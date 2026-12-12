@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import { enforceHttpsInBrowser } from './utils/urlValidation';
@@ -8,17 +9,18 @@ import { enforceHttpsInBrowser } from './utils/urlValidation';
 // Upgrade plain HTTP to HTTPS on live non-local domains
 enforceHttpsInBrowser();
 
-// Register Service Worker for API-free PWA, offline & unpublished host resilience
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch((err) => {
-        console.warn('PWA Service Worker registration failed:', err);
-      });
+// Register Workbox Service Worker via vite-plugin-pwa (supports offline & standalone install)
+if ('serviceWorker' in navigator) {
+  registerSW({
+    immediate: true,
+    onRegistered(registration) {
+      if (registration) {
+        registration.update().catch(() => {});
+      }
+    },
+    onRegisterError(err) {
+      console.warn('PWA Service Worker registration warning:', err);
+    },
   });
 }
 

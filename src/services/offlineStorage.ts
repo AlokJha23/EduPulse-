@@ -22,7 +22,35 @@ import {
   CommunityPost,
   CommunityReply,
   GalleryPhoto,
+  StudentBadgeAward,
+  BadgeCategory,
+  StudyExamTarget,
+  StudyChecklistTask,
+  StudyFocusSession,
+  AcademicArchiveBatch,
+  LoginActivityEntry,
+  UserFeedbackItem,
+  StudentPasswordUpdateLog,
 } from '../types';
+import { isSuperAdminEmail } from '../utils/rbac';
+import {
+  archivePreviousHoldersIfNeeded,
+  BADGE_PRESETS,
+  buildClassmatesDirectory,
+  buildStudentLeaderboardEntries,
+  isSameClassName,
+  rankClassEntries,
+  syncClassMilestoneBadges,
+} from '../utils/gamificationEngine';
+import {
+  buildStudyPlannerPayload,
+  generateSmartDailyStudyPlan,
+  getLocalDateKey,
+} from '../utils/studyPlannerEngine';
+import {
+  buildPromotionPreviewData,
+  executeAcademicPromotion,
+} from '../utils/promotionEngine';
 import { generateSmartQuestionsOffline } from '../utils/smartQuestionGenerator';
 import { ALL_SCHOOL_FEATURE_KEYS } from '../utils/featureFlags';
 import { computePlatformHealthRadar } from '../utils/healthRadarEngine';
@@ -59,8 +87,16 @@ export interface LocalDatabase {
   chat_sessions?: any[];
   community_posts?: CommunityPost[];
   gallery_photos?: GalleryPhoto[];
+  badge_awards?: StudentBadgeAward[];
+  study_exams?: StudyExamTarget[];
+  study_tasks?: StudyChecklistTask[];
+  study_sessions?: StudyFocusSession[];
+  academic_archives?: AcademicArchiveBatch[];
   suspended_academies?: string[];
   academy_features?: Record<string, string[]>;
+  login_activities?: LoginActivityEntry[];
+  feedback_reports?: UserFeedbackItem[];
+  password_updates?: StudentPasswordUpdateLog[];
 }
 
 export const DEFAULT_DB: LocalDatabase = {
@@ -89,8 +125,16 @@ export const DEFAULT_DB: LocalDatabase = {
   chat_sessions: [],
   community_posts: [],
   gallery_photos: [],
+  badge_awards: [],
+  study_exams: [],
+  study_tasks: [],
+  study_sessions: [],
+  academic_archives: [],
   suspended_academies: [],
   academy_features: {},
+  login_activities: [],
+  feedback_reports: [],
+  password_updates: [],
 };
 
 function normalizeLocalDB(parsed: any): LocalDatabase {
@@ -125,9 +169,17 @@ function normalizeLocalDB(parsed: any): LocalDatabase {
     chat_sessions: Array.isArray(parsed?.chat_sessions) ? parsed.chat_sessions : [],
     community_posts: Array.isArray(parsed?.community_posts) ? parsed.community_posts : [],
     gallery_photos: Array.isArray(parsed?.gallery_photos) ? parsed.gallery_photos : [],
+    badge_awards: Array.isArray(parsed?.badge_awards) ? parsed.badge_awards : [],
+    study_exams: Array.isArray(parsed?.study_exams) ? parsed.study_exams : [],
+    study_tasks: Array.isArray(parsed?.study_tasks) ? parsed.study_tasks : [],
+    study_sessions: Array.isArray(parsed?.study_sessions) ? parsed.study_sessions : [],
+    academic_archives: Array.isArray(parsed?.academic_archives) ? parsed.academic_archives : [],
     suspended_academies: Array.isArray(parsed?.suspended_academies) ? parsed.suspended_academies : [],
     academy_features:
       parsed?.academy_features && typeof parsed.academy_features === 'object' ? parsed.academy_features : {},
+    login_activities: Array.isArray(parsed?.login_activities) ? parsed.login_activities : [],
+    feedback_reports: Array.isArray(parsed?.feedback_reports) ? parsed.feedback_reports : [],
+    password_updates: Array.isArray(parsed?.password_updates) ? parsed.password_updates : [],
   };
 }
 
@@ -340,6 +392,42 @@ function isAllVal(val?: string | null): boolean {
   return n === '' || n === 'all' || n === 'all classes' || n === 'all sections' || n === 'all_classes';
 }
 
+function getClientDeviceSummary(): {
+  browser: string;
+  os: string;
+  device_type: 'Mobile' | 'Tablet' | 'Desktop';
+  device_label: string;
+  ip_address: string;
+} {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const low = ua.toLowerCase();
+  let browser = 'Web Browser';
+  if (low.includes('edg/')) browser = 'Edge';
+  else if (low.includes('opr/') || low.includes('opera')) browser = 'Opera';
+  else if (low.includes('chrome/') && !low.includes('edg/')) browser = 'Chrome';
+  else if (low.includes('firefox/')) browser = 'Firefox';
+  else if (low.includes('safari/') && !low.includes('chrome/')) browser = 'Safari';
+
+  let os = 'Unknown OS';
+  if (low.includes('iphone') || low.includes('ipad') || low.includes('ipod')) os = 'iOS';
+  else if (low.includes('android')) os = 'Android';
+  else if (low.includes('windows')) os = 'Windows';
+  else if (low.includes('mac os') || low.includes('macintosh')) os = 'macOS';
+  else if (low.includes('linux')) os = 'Linux';
+
+  let device_type: 'Mobile' | 'Tablet' | 'Desktop' = 'Desktop';
+  if (low.includes('ipad') || low.includes('tablet')) device_type = 'Tablet';
+  else if (low.includes('mobile') || low.includes('iphone') || low.includes('android')) device_type = 'Mobile';
+
+  return {
+    browser,
+    os,
+    device_type,
+    device_label: `${browser} on ${os} (${device_type})`,
+    ip_address: 'Local Device',
+  };
+}
+
 export const OfflineStorageEngine = {
   getDB(): LocalDatabase {
     return getStorageDB();
@@ -386,6 +474,35 @@ export const OfflineStorageEngine = {
       }
     }
 
+    if (authRes.last_login_at || authRes.session_id) {
+      if (!Array.isArray(db.login_activities)) db.login_activities = [];
+      const dev = getClientDeviceSummary();
+      const entryId = authRes.session_id || `sess-sync-${Date.now()}`;
+      if (!db.login_activities.some((a) => a.id === entryId)) {
+        const upperRole = String(u.role || '').toUpperCase();
+        db.login_activities.unshift({
+          id: entryId,
+          user_id: u.id,
+          role: isSuperAdminEmail(u.email) ? 'ADMIN' : upperRole === 'TEACHER' ? 'TEACHER' : 'STUDENT',
+          user_name: u.name,
+          user_email: u.email,
+          login_id: authRes.teacher?.teacher_id || authRes.student?.student_id || u.email,
+          academy_id: authRes.teacher?.academy_id || authRes.teacher?.id || authRes.student?.teacher_id,
+          academy_name: authRes.teacher?.academy_name || authRes.teacher?.institution || authRes.student?.academy_name,
+          device_label: dev.device_label,
+          browser: dev.browser,
+          os: dev.os,
+          device_type: dev.device_type,
+          ip_address: 'Synced Session',
+          auth_method: 'password',
+          session_version: u.session_version || 1,
+          revoked: false,
+          logged_in_at: authRes.last_login_at || u.last_login_at || new Date().toISOString(),
+        });
+        db.login_activities = db.login_activities.slice(0, 400);
+      }
+    }
+
     saveStorageDB(db);
   },
 
@@ -399,7 +516,12 @@ export const OfflineStorageEngine = {
     });
     (items as any[]).forEach((item) => {
       if (item && item.id) {
-        byId.set(String(item.id), { ...(byId.get(String(item.id)) || {}), ...item });
+        const merged = { ...(byId.get(String(item.id)) || {}), ...item };
+        if (key === 'students' && !('student_updated_password' in item)) {
+          delete merged.student_updated_password;
+          delete merged.password_updated_at;
+        }
+        byId.set(String(item.id), merged);
       }
     });
     (db as any)[key] = Array.from(byId.values());
@@ -435,13 +557,42 @@ export const OfflineStorageEngine = {
         if (password && user.password_hash && !verifyLocalSecret(password, user.password_hash)) {
           throw new Error('Incorrect password. Please try again.');
         }
+        const now = new Date().toISOString();
+        const dev = getClientDeviceSummary();
+        const sessionId = `sess-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        user.last_login_at = now;
+        user.session_version = user.session_version || 1;
+        if (!Array.isArray(db.login_activities)) db.login_activities = [];
+        db.login_activities.unshift({
+          id: sessionId,
+          user_id: user.id,
+          role: isSuperAdminEmail(user.email) ? 'ADMIN' : 'TEACHER',
+          user_name: teacher.name || user.name,
+          user_email: user.email,
+          login_id: teacher.teacher_id,
+          academy_id: teacher.academy_id || teacher.id,
+          academy_name: teacher.academy_name || teacher.institution,
+          device_label: dev.device_label,
+          browser: dev.browser,
+          os: dev.os,
+          device_type: dev.device_type,
+          ip_address: dev.ip_address,
+          auth_method: 'password',
+          session_version: user.session_version,
+          revoked: false,
+          logged_in_at: now,
+        });
+        saveStorageDB(db);
+
         const { password_hash, ...safeUser } = user;
         const authData = {
-          token: `token-tch-${Date.now()}`,
+          token: `token-tch-${Date.now()}-sv${user.session_version}`,
           user: safeUser,
           teacher,
           must_change_password: !!user.must_change_password,
           enabled_features: [...ALL_SCHOOL_FEATURE_KEYS],
+          session_id: sessionId,
+          last_login_at: now,
           message: 'Teacher authenticated successfully',
         };
         localStorage.setItem('edupulse_token', authData.token);
@@ -464,13 +615,42 @@ export const OfflineStorageEngine = {
         if (password && user.password_hash && !verifyLocalSecret(password, user.password_hash)) {
           throw new Error('Incorrect password. Please try again.');
         }
+        const now = new Date().toISOString();
+        const dev = getClientDeviceSummary();
+        const sessionId = `sess-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        user.last_login_at = now;
+        user.session_version = user.session_version || 1;
+        if (!Array.isArray(db.login_activities)) db.login_activities = [];
+        db.login_activities.unshift({
+          id: sessionId,
+          user_id: user.id,
+          role: 'STUDENT',
+          user_name: student.name || user.name,
+          user_email: user.email,
+          login_id: student.student_id,
+          academy_id: student.teacher_id,
+          academy_name: student.academy_name || 'Academiq Campus',
+          device_label: dev.device_label,
+          browser: dev.browser,
+          os: dev.os,
+          device_type: dev.device_type,
+          ip_address: dev.ip_address,
+          auth_method: 'password',
+          session_version: user.session_version,
+          revoked: false,
+          logged_in_at: now,
+        });
+        saveStorageDB(db);
+
         const { password_hash, ...safeUser } = user;
         const authData = {
-          token: `token-stu-${Date.now()}`,
+          token: `token-stu-${Date.now()}-sv${user.session_version}`,
           user: safeUser,
           student,
           must_change_password: !!user.must_change_password,
           enabled_features: [...ALL_SCHOOL_FEATURE_KEYS],
+          session_id: sessionId,
+          last_login_at: now,
           message: 'Student authenticated successfully',
         };
         localStorage.setItem('edupulse_token', authData.token);
@@ -589,20 +769,49 @@ export const OfflineStorageEngine = {
           };
         });
 
-    db.users.push(newUser);
+    db.users.push({
+      ...newUser,
+      session_version: 1,
+      last_login_at: now,
+    });
     db.teachers.push(newTeacher);
     if (starterClasses.length > 0) {
       db.classes.push(...starterClasses);
     }
+
+    const dev = getClientDeviceSummary();
+    const sessionId = `sess-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (!Array.isArray(db.login_activities)) db.login_activities = [];
+    db.login_activities.unshift({
+      id: sessionId,
+      user_id: userId,
+      role: isSuperAdminEmail(newUser.email) ? 'ADMIN' : 'TEACHER',
+      user_name: newTeacher.name,
+      user_email: newUser.email,
+      login_id: newTeacher.teacher_id,
+      academy_id: targetAcademyId,
+      academy_name: schoolName,
+      device_label: dev.device_label,
+      browser: dev.browser,
+      os: dev.os,
+      device_type: dev.device_type,
+      ip_address: dev.ip_address,
+      auth_method: 'signup',
+      session_version: 1,
+      revoked: false,
+      logged_in_at: now,
+    });
     saveStorageDB(db);
 
-    const { password_hash, ...safeUser } = newUser;
+    const { password_hash, ...safeUser } = { ...newUser, session_version: 1, last_login_at: now };
     const authData = {
-      token: `token-tch-${Date.now()}`,
+      token: `token-tch-${Date.now()}-sv1`,
       user: safeUser,
       teacher: newTeacher,
       must_change_password: false,
       enabled_features: [...ALL_SCHOOL_FEATURE_KEYS],
+      session_id: sessionId,
+      last_login_at: now,
       message: 'Teacher account created successfully',
     };
     localStorage.setItem('edupulse_token', authData.token);
@@ -613,24 +822,141 @@ export const OfflineStorageEngine = {
   changePassword(payload: { current_password?: string; new_password: string }) {
     const me = this.getMe();
     if (!me?.user) throw new Error('Not authenticated');
+    if (!payload.new_password || payload.new_password.length < 6) {
+      throw new Error('New password must be at least 6 characters long.');
+    }
     const db = getStorageDB();
     const user = db.users.find((u) => u.id === me.user.id);
     if (!user) throw new Error('User not found');
 
-    if (payload.current_password && user.password_hash && !verifyLocalSecret(payload.current_password, user.password_hash)) {
+    if (!user.must_change_password) {
+      if (!payload.current_password || (user.password_hash && !verifyLocalSecret(payload.current_password, user.password_hash))) {
+        throw new Error('Current password is incorrect');
+      }
+    } else if (payload.current_password && user.password_hash && !verifyLocalSecret(payload.current_password, user.password_hash)) {
       throw new Error('Current password is incorrect');
     }
 
+    const wasForced = !!user.must_change_password;
+    const now = new Date().toISOString();
     user.password_hash = hashLocalSecret(payload.new_password);
     user.must_change_password = false;
-    user.updated_at = new Date().toISOString();
+    user.updated_at = now;
+
+    if (user.role?.toUpperCase() === 'STUDENT') {
+      const student = db.students.find((s) => s.user_id === user.id);
+      if (student) {
+        student.student_updated_password = payload.new_password;
+        student.password_updated_at = now;
+
+        const directTeacher = db.teachers.find(
+          (t) => t.id === student.teacher_id || t.academy_id === student.teacher_id
+        );
+        const resolvedAcademyId = directTeacher?.academy_id || directTeacher?.id || student.teacher_id;
+        const resolvedSchoolName =
+          student.academy_name ||
+          directTeacher?.academy_name ||
+          directTeacher?.institution ||
+          'Academiq Campus';
+
+        if (!Array.isArray(db.password_updates)) db.password_updates = [];
+        const logEntry: StudentPasswordUpdateLog = {
+          id: `pwupd-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          user_id: user.id,
+          student_doc_id: student.id,
+          student_id: student.student_id,
+          student_name: student.name,
+          roll_number: student.roll_number,
+          class_name: student.class_name,
+          section: student.section,
+          academy_id: resolvedAcademyId,
+          academy_name: resolvedSchoolName,
+          updated_password: payload.new_password,
+          change_source: wasForced ? 'first_login' : 'profile_settings',
+          seen_by_admin: false,
+          updated_at: now,
+        };
+        db.password_updates.unshift(logEntry);
+        db.password_updates = db.password_updates.slice(0, 500);
+
+        if (!Array.isArray(db.notifications)) db.notifications = [];
+        const adminUsers = db.users.filter((u) => isSuperAdminEmail(u.email));
+        const notifTargets =
+          adminUsers.length > 0 ? adminUsers.map((adm) => adm.id) : ['super-admin'];
+        notifTargets.forEach((targetUserId, idx) => {
+          db.notifications.unshift({
+            id: `notif-pwd-local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+            user_id: targetUserId,
+            title: `Student Password Updated: ${student.name}`,
+            message: `${student.name} (${student.student_id} • ${student.class_name} - Sec ${student.section}, ${resolvedSchoolName}) updated their password to: ${payload.new_password}`,
+            type: 'security',
+            reference_id: logEntry.id,
+            is_read: false,
+            created_at: now,
+          });
+        });
+      }
+    }
+
     saveStorageDB(db);
 
-    const storedAuth = JSON.parse(localStorage.getItem('edupulse_auth_state') || '{}');
-    storedAuth.must_change_password = false;
-    localStorage.setItem('edupulse_auth_state', JSON.stringify(storedAuth));
+    try {
+      const storedAuth = JSON.parse(localStorage.getItem('edupulse_auth_state') || '{}');
+      storedAuth.must_change_password = false;
+      if (storedAuth.user) {
+        storedAuth.user.must_change_password = false;
+      }
+      localStorage.setItem('edupulse_auth_state', JSON.stringify(storedAuth));
+    } catch {
+      // ignore
+    }
 
     return { success: true, message: 'Password updated successfully' };
+  },
+
+  syncPasswordChangeFromClient(newPassword: string) {
+    try {
+      const me = this.getMe();
+      if (!me?.user) return;
+      const db = getStorageDB();
+      const user = db.users.find((u) => u.id === me.user.id);
+      const now = new Date().toISOString();
+      if (user) {
+        user.password_hash = hashLocalSecret(newPassword);
+        user.must_change_password = false;
+        user.updated_at = now;
+      }
+      if (String(me.user.role || '').toUpperCase() === 'STUDENT') {
+        const student = db.students.find((s) => s.user_id === me.user.id);
+        if (student) {
+          student.student_updated_password = newPassword;
+          student.password_updated_at = now;
+        }
+      }
+      saveStorageDB(db);
+      const storedAuth = JSON.parse(localStorage.getItem('edupulse_auth_state') || '{}');
+      storedAuth.must_change_password = false;
+      if (storedAuth.user) {
+        storedAuth.user.must_change_password = false;
+      }
+      localStorage.setItem('edupulse_auth_state', JSON.stringify(storedAuth));
+    } catch {
+      // ignore
+    }
+  },
+
+  clearStudentUpdatedPasswordLocal(studentId: string) {
+    try {
+      const db = getStorageDB();
+      const student = db.students.find((s) => s.id === studentId || s.user_id === studentId);
+      if (student) {
+        student.student_updated_password = undefined;
+        student.password_updated_at = undefined;
+        saveStorageDB(db);
+      }
+    } catch {
+      // ignore
+    }
   },
 
   getMe() {
@@ -826,12 +1152,14 @@ export const OfflineStorageEngine = {
 
   resetStudentPassword(id: string) {
     const db = getStorageDB();
-    const student = db.students.find((s) => s.id === id);
+    const student = db.students.find((s) => s.id === id || s.user_id === id);
     if (!student) throw new Error('Student not found');
 
     const user = db.users.find((u) => u.id === student.user_id);
     const tempPassword = `Reset@${Math.floor(1000 + Math.random() * 9000)}`;
 
+    student.student_updated_password = undefined;
+    student.password_updated_at = undefined;
     if (user) {
       user.password_hash = hashLocalSecret(tempPassword);
       user.must_change_password = true;
@@ -1587,12 +1915,23 @@ export const OfflineStorageEngine = {
   // Notifications
   getNotifications(): NotificationItem[] {
     const db = getStorageDB();
-    return db.notifications;
+    const me = this.getMe();
+    const userId = me?.user?.id;
+    const isAdmin = isSuperAdminEmail(me?.user?.email);
+    if (!userId) return [];
+    return (db.notifications || [])
+      .filter((n) => n.user_id === userId || (isAdmin && n.user_id === 'super-admin'))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   },
 
   markNotificationRead(id: string) {
     const db = getStorageDB();
-    const notif = db.notifications.find((n) => n.id === id);
+    const me = this.getMe();
+    const userId = me?.user?.id;
+    const isAdmin = isSuperAdminEmail(me?.user?.email);
+    const notif = (db.notifications || []).find(
+      (n) => n.id === id && (n.user_id === userId || (isAdmin && n.user_id === 'super-admin'))
+    );
     if (notif) notif.is_read = true;
     saveStorageDB(db);
     return { success: true };
@@ -1600,7 +1939,14 @@ export const OfflineStorageEngine = {
 
   markAllNotificationsRead() {
     const db = getStorageDB();
-    db.notifications.forEach((n) => (n.is_read = true));
+    const me = this.getMe();
+    const userId = me?.user?.id;
+    const isAdmin = isSuperAdminEmail(me?.user?.email);
+    (db.notifications || []).forEach((n) => {
+      if (n.user_id === userId || (isAdmin && n.user_id === 'super-admin')) {
+        n.is_read = true;
+      }
+    });
     saveStorageDB(db);
     return { success: true };
   },
@@ -3029,6 +3375,14 @@ export const OfflineStorageEngine = {
         chat_sessions: mergeArr(current.chat_sessions || [], incoming.chat_sessions || []),
         community_posts: mergeArr(current.community_posts || [], incoming.community_posts || []),
         gallery_photos: mergeArr(current.gallery_photos || [], incoming.gallery_photos || []),
+        badge_awards: mergeArr(current.badge_awards || [], incoming.badge_awards || []),
+        study_exams: mergeArr(current.study_exams || [], incoming.study_exams || []),
+        study_tasks: mergeArr(current.study_tasks || [], incoming.study_tasks || []),
+        study_sessions: mergeArr(current.study_sessions || [], incoming.study_sessions || []),
+        academic_archives: mergeArr(current.academic_archives || [], incoming.academic_archives || []),
+        login_activities: mergeArr(current.login_activities || [], incoming.login_activities || []),
+        feedback_reports: mergeArr(current.feedback_reports || [], incoming.feedback_reports || []),
+        password_updates: mergeArr(current.password_updates || [], incoming.password_updates || []),
         suspended_academies: Array.from(
           new Set([...(current.suspended_academies || []), ...(incoming.suspended_academies || [])])
         ),
@@ -3714,6 +4068,922 @@ export const OfflineStorageEngine = {
       photos,
     };
   },
+
+  syncBadgesFromServer(awards: StudentBadgeAward[]) {
+    if (!Array.isArray(awards)) return;
+    const db = getStorageDB();
+    const map = new Map<string, StudentBadgeAward>();
+    (db.badge_awards || []).forEach((b) => map.set(b.id, b));
+    awards.forEach((b) => map.set(b.id, b));
+    db.badge_awards = Array.from(map.values());
+    saveStorageDB(db);
+  },
+
+  getLeaderboardData(requestedClass?: string) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher =
+      me?.user?.role?.toUpperCase() === 'TEACHER' || me?.user?.role?.toUpperCase() === 'ADMIN';
+
+    let academyId = 'acad-default';
+    let academyName = 'Academiq Campus';
+    let detectedClass = 'Class 10';
+    let currentStudentId = '';
+    const academyTeachers = new Set<string>();
+
+    if (isTeacher && me?.teacher) {
+      academyId = me.teacher.academy_id || me.teacher.id;
+      academyName = me.teacher.academy_name || me.teacher.institution || 'Academiq Campus';
+      academyTeachers.add(academyId);
+      academyTeachers.add(me.teacher.id);
+      db.teachers
+        .filter((t) => (t.academy_id || t.id) === academyId)
+        .forEach((t) => academyTeachers.add(t.id));
+    } else if (me?.student) {
+      currentStudentId = me.student.id;
+      const teacherRef = db.teachers.find(
+        (t) => t.id === me.student!.teacher_id || t.academy_id === me.student!.teacher_id
+      );
+      academyId = teacherRef?.academy_id || me.student.teacher_id || 'acad-default';
+      academyName = me.student.academy_name || teacherRef?.academy_name || 'Academiq Campus';
+      detectedClass = me.student.class_name || 'Class 10';
+      academyTeachers.add(academyId);
+      academyTeachers.add(me.student.teacher_id);
+      db.teachers
+        .filter((t) => (t.academy_id || t.id) === academyId)
+        .forEach((t) => academyTeachers.add(t.id));
+    }
+
+    const students = db.students.filter(
+      (s) => s.is_active !== false && academyTeachers.has(s.teacher_id)
+    );
+    const studentIds = new Set(students.map((s) => s.id));
+    const attendance = db.attendance.filter((a) => studentIds.has(a.student_id));
+    const assignments = db.assignments.filter((a) => academyTeachers.has(a.teacher_id));
+    const submissions = (db.submissions || []).filter((s) => studentIds.has(s.student_id));
+    const tests = db.tests.filter((t) => academyTeachers.has(t.teacher_id));
+    const testResults = db.test_results.filter((r) => studentIds.has(r.student_id));
+    const marks = db.marks.filter((m) => studentIds.has(m.student_id));
+    const badgeAwards = (db.badge_awards || []).filter((b) => b.academy_id === academyId);
+
+    const classSet = new Set<string>();
+    db.classes
+      .filter((c) => academyTeachers.has(c.teacher_id))
+      .forEach((c) => c.name && classSet.add(c.name));
+    students.forEach((s) => s.class_name && classSet.add(s.class_name));
+    badgeAwards.forEach((b) => b.class_name && classSet.add(b.class_name));
+    const classes = Array.from(classSet).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true })
+    );
+
+    const schoolLeaderboard = buildStudentLeaderboardEntries({
+      academyId,
+      students,
+      attendance,
+      assignments,
+      submissions,
+      tests,
+      testResults,
+      marks,
+      badgeAwards,
+    });
+
+    const selectedClass = isTeacher
+      ? (requestedClass && classes.find((c) => isSameClassName(c, requestedClass))) ||
+        requestedClass ||
+        classes[0] ||
+        'Class 10'
+      : detectedClass;
+
+    const classLeaderboard = rankClassEntries(schoolLeaderboard, selectedClass);
+    const classBadgeHolders = badgeAwards
+      .filter((b) => b.is_current && isSameClassName(b.class_name, selectedClass))
+      .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+    const classBadgeHistory = badgeAwards
+      .filter((b) => !b.is_current && isSameClassName(b.class_name, selectedClass))
+      .sort(
+        (a, b) =>
+          new Date(b.replaced_at || b.awarded_at).getTime() -
+          new Date(a.replaced_at || a.awarded_at).getTime()
+      );
+
+    const schoolBadgeHolders = badgeAwards
+      .filter((b) => b.is_current)
+      .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+    return {
+      academy_id: academyId,
+      academy_name: academyName,
+      detected_class: detectedClass,
+      current_student_id: currentStudentId,
+      can_manage_badges: isTeacher,
+      classes,
+      selected_class: selectedClass,
+      presets: BADGE_PRESETS,
+      class_leaderboard: classLeaderboard,
+      class_badge_holders: classBadgeHolders,
+      class_badge_history: classBadgeHistory,
+      school_leaderboard: schoolLeaderboard,
+      school_badge_holders: schoolBadgeHolders,
+    };
+  },
+
+  awardBadge(payload: {
+    student_id: string;
+    class_name?: string;
+    badge_key?: BadgeCategory;
+    badge_title?: string;
+    reason?: string;
+    metric_value?: string;
+    replace_previous?: boolean;
+  }) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher =
+      me?.user?.role?.toUpperCase() === 'TEACHER' || me?.user?.role?.toUpperCase() === 'ADMIN';
+    if (!isTeacher || !me?.teacher) {
+      throw new Error('Only teachers can award class-wise badges.');
+    }
+
+    const academyId = me.teacher.academy_id || me.teacher.id;
+    const student = db.students.find(
+      (s) => s.id === payload.student_id || s.student_id === payload.student_id
+    );
+    if (!student) throw new Error('Student not found.');
+
+    const badgeKey: BadgeCategory = payload.badge_key || 'custom';
+    const preset = BADGE_PRESETS.find((p) => p.key === badgeKey);
+    const badgeTitle = (payload.badge_title || preset?.title || 'Achievement Badge').trim();
+    const reason = (payload.reason || preset?.defaultReason || '').trim();
+    if (!badgeTitle || !reason) throw new Error('Badge title and reason are required.');
+
+    if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+    const nowIso = new Date().toISOString();
+    const targetClass = payload.class_name || student.class_name || 'Class 10';
+    const shouldReplace = Boolean(payload.replace_previous) || badgeKey === 'class_topper';
+
+    if (shouldReplace) {
+      archivePreviousHoldersIfNeeded(db.badge_awards, {
+        academyId,
+        className: targetClass,
+        badgeKey,
+        badgeTitle,
+        newStudentId: student.id,
+        newStudentName: student.name,
+        singletonOnly: true,
+        nowIso,
+      });
+    }
+
+    const award: StudentBadgeAward = {
+      id: `bdg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      academy_id: academyId,
+      class_name: student.class_name || targetClass,
+      batch_name: student.batch_name || student.batch,
+      badge_key: badgeKey,
+      badge_title: badgeTitle,
+      badge_icon: preset?.icon || 'star',
+      student_id: student.id,
+      student_code: student.student_id,
+      student_name: student.name,
+      student_photo: student.profile_photo || '',
+      reason,
+      metric_value: payload.metric_value?.trim() || undefined,
+      is_current: true,
+      is_auto: false,
+      awarded_by_id: me.teacher.id,
+      awarded_by_name: me.teacher.name || 'Faculty',
+      awarded_at: nowIso,
+    };
+
+    db.badge_awards.unshift(award);
+    saveStorageDB(db);
+    return award;
+  },
+
+  syncClassBadges(className?: string) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher =
+      me?.user?.role?.toUpperCase() === 'TEACHER' || me?.user?.role?.toUpperCase() === 'ADMIN';
+    if (!isTeacher || !me?.teacher) {
+      throw new Error('Only teachers can sync class milestone badges.');
+    }
+
+    const data = this.getLeaderboardData(className);
+    const targetClass = data.selected_class;
+    if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+    const result = syncClassMilestoneBadges({
+      allAwards: db.badge_awards,
+      academyId: data.academy_id,
+      className: targetClass,
+      classEntries: data.class_leaderboard,
+      teacherId: me.teacher.id,
+      teacherName: me.teacher.name || 'Faculty',
+    });
+    saveStorageDB(db);
+    return {
+      success: true,
+      class_name: targetClass,
+      newly_awarded_count: result.awardedCount,
+      newly_awarded: result.updatedAwards,
+    };
+  },
+
+  revokeBadge(badgeId: string, hardDelete = false) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const isTeacher =
+      me?.user?.role?.toUpperCase() === 'TEACHER' || me?.user?.role?.toUpperCase() === 'ADMIN';
+    if (!isTeacher || !me?.teacher) {
+      throw new Error('Only teachers can update or revoke badges.');
+    }
+    const idx = (db.badge_awards || []).findIndex((b) => b.id === badgeId);
+    if (idx < 0) throw new Error('Badge record not found.');
+    const target = db.badge_awards![idx];
+    if (hardDelete || !target.is_current) {
+      db.badge_awards!.splice(idx, 1);
+    } else {
+      target.is_current = false;
+      target.replaced_at = new Date().toISOString();
+      target.replaced_by_student_name = `Retired by ${me.teacher.name || 'Teacher'}`;
+    }
+    saveStorageDB(db);
+    return { success: true, archived: !(hardDelete || !target.is_current) };
+  },
+
+  getClassmatesDirectory() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    if (!me?.student) {
+      throw new Error('Student profile required to view class members.');
+    }
+
+    const teacherRef = db.teachers.find(
+      (t) => t.id === me.student!.teacher_id || t.academy_id === me.student!.teacher_id
+    );
+    const academyId = teacherRef?.academy_id || me.student.teacher_id || 'acad-default';
+    const academyName = me.student.academy_name || teacherRef?.academy_name || 'Academiq Campus';
+    const detectedClass = me.student.class_name || 'Class 10';
+    const academyTeachers = new Set<string>([academyId, me.student.teacher_id]);
+    db.teachers
+      .filter((t) => (t.academy_id || t.id) === academyId)
+      .forEach((t) => academyTeachers.add(t.id));
+
+    const students = db.students.filter(
+      (s) => s.is_active !== false && academyTeachers.has(s.teacher_id)
+    );
+    const badgeAwards = (db.badge_awards || []).filter((b) => b.academy_id === academyId);
+
+    const classmates = buildClassmatesDirectory({
+      academyId,
+      students,
+      detectedClass,
+      badgeAwards,
+    });
+
+    return {
+      academy_id: academyId,
+      academy_name: academyName,
+      detected_class: detectedClass,
+      current_student_id: me.student.id,
+      classmates,
+    };
+  },
+
+  // Personal Study Planner & Pomodoro Focus Timer (100% Offline & Synced)
+  syncStudyPlannerFromServer(payload: { exams?: StudyExamTarget[]; tasks?: StudyChecklistTask[]; sessions?: StudyFocusSession[] }) {
+    const db = getStorageDB();
+    const mergeById = <T extends { id: string }>(cur: T[] = [], inc: T[] = []) => {
+      const map = new Map<string, T>();
+      cur.forEach((item) => item?.id && map.set(item.id, item));
+      inc.forEach((item) => item?.id && map.set(item.id, item));
+      return Array.from(map.values());
+    };
+    if (Array.isArray(payload.exams)) db.study_exams = mergeById(db.study_exams, payload.exams);
+    if (Array.isArray(payload.tasks)) db.study_tasks = mergeById(db.study_tasks, payload.tasks);
+    if (Array.isArray(payload.sessions)) db.study_sessions = mergeById(db.study_sessions, payload.sessions);
+    saveStorageDB(db);
+  },
+
+  getStudyPlannerData() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const studentId = me?.student?.id;
+    if (!studentId) {
+      throw new Error('Student profile required to open Study Planner.');
+    }
+    return buildStudyPlannerPayload({
+      studentId,
+      exams: db.study_exams || [],
+      tasks: db.study_tasks || [],
+      sessions: db.study_sessions || [],
+    });
+  },
+
+  createStudyExam(payload: { exam_name: string; subject: string; exam_date: string; daily_goal_minutes?: number; notes?: string }) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const student = me?.student;
+    if (!student) throw new Error('Student profile required.');
+    const examName = String(payload.exam_name || '').trim();
+    const subject = String(payload.subject || '').trim();
+    const examDate = String(payload.exam_date || '').trim();
+    if (!examName || !subject || !examDate) throw new Error('Exam name, subject, and target exam date are required.');
+    if (!Array.isArray(db.study_exams)) db.study_exams = [];
+
+    const created: StudyExamTarget = {
+      id: `exm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      student_id: student.id,
+      academy_id: student.teacher_id || 'acad-local',
+      exam_name: examName,
+      subject,
+      exam_date: examDate,
+      daily_goal_minutes: Math.max(25, Math.min(480, Number(payload.daily_goal_minutes) || 100)),
+      notes: payload.notes ? String(payload.notes).trim() : undefined,
+      created_at: new Date().toISOString(),
+    };
+    db.study_exams.push(created);
+    saveStorageDB(db);
+    return created;
+  },
+
+  deleteStudyExam(examId: string) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    db.study_exams = (db.study_exams || []).filter(
+      (e) => !(e.id === examId && (!me?.student?.id || e.student_id === me.student.id))
+    );
+    saveStorageDB(db);
+    return { success: true };
+  },
+
+  createStudyTask(payload: {
+    title: string;
+    subject?: string;
+    chapter?: string;
+    exam_id?: string;
+    planned_date?: string;
+    priority?: 'high' | 'normal';
+    target_pomodoros?: number;
+  }) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const student = me?.student;
+    if (!student) throw new Error('Student profile required.');
+    const title = String(payload.title || '').trim();
+    if (!title) throw new Error('Study task title is required.');
+    if (!Array.isArray(db.study_tasks)) db.study_tasks = [];
+
+    const created: StudyChecklistTask = {
+      id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      student_id: student.id,
+      academy_id: student.teacher_id || 'acad-local',
+      exam_id: payload.exam_id?.trim() || undefined,
+      title,
+      subject: payload.subject?.trim() || 'General',
+      chapter: payload.chapter?.trim() || undefined,
+      planned_date: payload.planned_date?.trim() || getLocalDateKey(),
+      priority: payload.priority === 'high' ? 'high' : 'normal',
+      target_pomodoros: Math.max(1, Math.min(10, Number(payload.target_pomodoros) || 2)),
+      completed_pomodoros: 0,
+      completed: false,
+      created_at: new Date().toISOString(),
+    };
+    db.study_tasks.unshift(created);
+    saveStorageDB(db);
+    return created;
+  },
+
+  autoPlanDailyStudyChecklist() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const student = me?.student;
+    if (!student) throw new Error('Student profile required.');
+    if (!Array.isArray(db.study_tasks)) db.study_tasks = [];
+
+    const results = db.test_results.filter((r) => r.student_id === student.id);
+    const upcomingTests = db.tests.filter(
+      (t) => t.is_published && !results.some((r) => r.test_id === t.id)
+    );
+    const recentMarks = db.marks.filter((m) => m.student_id === student.id);
+
+    const generated = generateSmartDailyStudyPlan({
+      studentId: student.id,
+      academyId: student.teacher_id || 'acad-local',
+      exams: db.study_exams || [],
+      existingTasks: db.study_tasks,
+      upcomingTests,
+      recentMarks,
+    });
+
+    const nowIso = new Date().toISOString();
+    const created: StudyChecklistTask[] = generated.map((item, idx) => ({
+      ...item,
+      id: `tsk-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      created_at: nowIso,
+    }));
+    db.study_tasks.unshift(...created);
+    saveStorageDB(db);
+    return { created, count: created.length };
+  },
+
+  updateStudyTask(taskId: string, patch: { completed?: boolean; title?: string; subject?: string; priority?: 'high' | 'normal' }) {
+    const db = getStorageDB();
+    const task = (db.study_tasks || []).find((t) => t.id === taskId);
+    if (!task) throw new Error('Study task not found.');
+    if (typeof patch.completed === 'boolean') {
+      task.completed = patch.completed;
+      task.completed_at = patch.completed ? new Date().toISOString() : undefined;
+    }
+    if (typeof patch.title === 'string' && patch.title.trim()) task.title = patch.title.trim();
+    if (typeof patch.subject === 'string' && patch.subject.trim()) task.subject = patch.subject.trim();
+    if (patch.priority === 'high' || patch.priority === 'normal') task.priority = patch.priority;
+    saveStorageDB(db);
+    return task;
+  },
+
+  deleteStudyTask(taskId: string) {
+    const db = getStorageDB();
+    db.study_tasks = (db.study_tasks || []).filter((t) => t.id !== taskId);
+    saveStorageDB(db);
+    return { success: true };
+  },
+
+  recordStudyFocusSession(payload: {
+    task_id?: string;
+    task_title?: string;
+    subject?: string;
+    mode?: 'focus' | 'short_break' | 'long_break';
+    duration_minutes?: number;
+    date?: string;
+  }) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const student = me?.student;
+    if (!student) throw new Error('Student profile required.');
+    if (!Array.isArray(db.study_sessions)) db.study_sessions = [];
+
+    const mode: StudyFocusSession['mode'] =
+      payload.mode === 'short_break' || payload.mode === 'long_break' ? payload.mode : 'focus';
+    const session: StudyFocusSession = {
+      id: `fcs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      student_id: student.id,
+      academy_id: student.teacher_id || 'acad-local',
+      task_id: payload.task_id?.trim() || undefined,
+      task_title: payload.task_title?.trim() || undefined,
+      subject: payload.subject?.trim() || 'General Study',
+      mode,
+      duration_minutes: Math.max(1, Math.min(180, Number(payload.duration_minutes) || 25)),
+      date: payload.date?.trim() || getLocalDateKey(),
+      completed_at: new Date().toISOString(),
+    };
+    db.study_sessions.unshift(session);
+
+    if (mode === 'focus' && session.task_id && Array.isArray(db.study_tasks)) {
+      const linked = db.study_tasks.find((t) => t.id === session.task_id);
+      if (linked) {
+        linked.completed_pomodoros = (linked.completed_pomodoros || 0) + 1;
+      }
+    }
+    saveStorageDB(db);
+
+    const planner = buildStudyPlannerPayload({
+      studentId: student.id,
+      exams: db.study_exams || [],
+      tasks: db.study_tasks || [],
+      sessions: db.study_sessions,
+    });
+    return { session, stats: planner.stats };
+  },
+
+  // Academic Year Promotion & Archive Engine (Offline + Cross-School Admin Support)
+  syncArchivesFromServer(archives: AcademicArchiveBatch[]) {
+    if (!Array.isArray(archives)) return;
+    const db = getStorageDB();
+    const map = new Map<string, AcademicArchiveBatch>();
+    (db.academic_archives || []).forEach((a) => a?.id && map.set(a.id, a));
+    archives.forEach((a) => a?.id && map.set(a.id, a));
+    db.academic_archives = Array.from(map.values()).sort(
+      (a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime()
+    );
+    saveStorageDB(db);
+  },
+
+  getPromotionPreview(targetAcademyId?: string) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const academyId = targetAcademyId || me?.teacher?.academy_id || me?.teacher?.id || 'acad-local';
+    const matchingTeachers = db.teachers.filter((t) => (t.academy_id || t.id) === academyId);
+    const academyName =
+      matchingTeachers[0]?.academy_name ||
+      matchingTeachers[0]?.institution ||
+      me?.teacher?.academy_name ||
+      'Academiq Campus';
+
+    const schoolTeachers = new Set<string>([academyId, ...matchingTeachers.map((t) => t.id)]);
+    if (!targetAcademyId && me?.teacher?.id) schoolTeachers.add(me.teacher.id);
+
+    const schoolStudents = db.students.filter((s) => schoolTeachers.has(s.teacher_id));
+    const studentIds = new Set(schoolStudents.map((s) => s.id));
+    const preview = buildPromotionPreviewData({
+      students: schoolStudents,
+      classes: db.classes.filter((c) => schoolTeachers.has(c.teacher_id)),
+      marks: db.marks.filter((m) => studentIds.has(m.student_id)),
+      attendance: db.attendance.filter((a) => studentIds.has(a.student_id)),
+      testResults: db.test_results.filter((r) => studentIds.has(r.student_id)),
+      archives: (db.academic_archives || []).filter((a) => a.academy_id === academyId),
+    });
+
+    const isHeadOrAdmin = Boolean(
+      targetAcademyId ||
+        me?.teacher?.is_owner ||
+        me?.teacher?.id === academyId ||
+        me?.teacher?.role_in_academy === 'HEAD_TEACHER'
+    );
+
+    return {
+      academy_id: academyId,
+      academy_name: academyName,
+      can_promote: isHeadOrAdmin,
+      ...preview,
+    };
+  },
+
+  executePromotion(
+    payload: {
+      from_class: string;
+      to_class?: string;
+      closing_academic_year?: string;
+      next_academic_year?: string;
+      archive_and_reset_active?: boolean;
+      deactivate_graduated?: boolean;
+      decisions?: any[];
+    },
+    targetAcademyId?: string
+  ) {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const academyId = targetAcademyId || me?.teacher?.academy_id || me?.teacher?.id || 'acad-local';
+    const matchingTeachers = db.teachers.filter((t) => (t.academy_id || t.id) === academyId);
+    const academyName =
+      matchingTeachers[0]?.academy_name ||
+      matchingTeachers[0]?.institution ||
+      me?.teacher?.academy_name ||
+      'Academiq Campus';
+
+    const schoolTeachers = new Set<string>([academyId, ...matchingTeachers.map((t) => t.id)]);
+    if (!targetAcademyId && me?.teacher?.id) schoolTeachers.add(me.teacher.id);
+
+    if (!Array.isArray(db.academic_archives)) db.academic_archives = [];
+    if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+
+    const closingAcademicYear = payload.closing_academic_year?.trim() || '2025-2026';
+    const nextAcademicYear = payload.next_academic_year?.trim() || '2026-2027';
+
+    const result = executeAcademicPromotion({
+      academyId,
+      academyName,
+      promotedById: me?.teacher?.id || me?.user?.id || 'admin',
+      promotedByName: me?.teacher?.name || me?.user?.name || 'Head Teacher',
+      fromClass: payload.from_class,
+      toClass: payload.to_class,
+      closingAcademicYear,
+      nextAcademicYear,
+      archiveAndResetActive: payload.archive_and_reset_active !== false,
+      deactivateGraduated: payload.deactivate_graduated !== false,
+      decisions: payload.decisions,
+      students: db.students,
+      classes: db.classes,
+      marks: db.marks,
+      attendance: db.attendance,
+      testResults: db.test_results,
+      badgeAwards: db.badge_awards,
+      teacherIds: schoolTeachers,
+      defaultTeacherId: matchingTeachers[0]?.id || me?.teacher?.id || academyId,
+    });
+
+    db.marks = result.remainingMarks;
+    db.attendance = result.remainingAttendance;
+    db.test_results = result.remainingTestResults;
+    db.academic_archives.unshift(result.batch);
+
+    const nowIso = new Date().toISOString();
+    for (const item of result.promotedStudentUserIds) {
+      db.notifications.unshift({
+        id: `notif-promo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: item.user_id,
+        title:
+          item.decision === 'promote'
+            ? `Promoted to ${item.new_class} (${nextAcademicYear})`
+            : `Academic Year Closed (${closingAcademicYear})`,
+        message: `Your ${closingAcademicYear} marks and attendance are safely stored in Archive Records.`,
+        type: 'announcement',
+        reference_id: result.batch.id,
+        is_read: false,
+        created_at: nowIso,
+      });
+    }
+
+    saveStorageDB(db);
+    return {
+      success: true,
+      batch: result.batch,
+      message: `Promoted ${result.batch.promoted_count} student(s). Previous marks & attendance safely archived.`,
+    };
+  },
+
+  getAdminArchives(academyId?: string) {
+    const db = getStorageDB();
+    let archives = Array.isArray(db.academic_archives) ? [...db.academic_archives] : [];
+    if (academyId && academyId !== 'all') {
+      archives = archives.filter((a) => a.academy_id === academyId);
+    }
+    archives.sort((a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime());
+    return { archives };
+  },
+
+  getStudentOwnArchives() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const student = me?.student;
+    if (!student) return { archives: [] };
+
+    const myArchives: any[] = [];
+    for (const batch of db.academic_archives || []) {
+      const snap = (batch.student_snapshots || []).find(
+        (s) => s.student_doc_id === student.id || s.student_id === student.student_id
+      );
+      if (snap) {
+        myArchives.push({
+          archive_batch_id: batch.id,
+          academy_name: batch.academy_name,
+          closing_academic_year: batch.closing_academic_year,
+          next_academic_year: batch.next_academic_year,
+          promoted_at: batch.promoted_at,
+          promoted_by_name: batch.promoted_by_name,
+          snapshot: snap,
+        });
+      }
+    }
+    myArchives.sort((a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime());
+    return { archives: myArchives };
+  },
+
+  // Account Security & Activity History (Offline Parity)
+  getSecurityActivity() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    if (!me?.user) {
+      return {
+        user_id: '',
+        last_login_at: null,
+        current_session_id: null,
+        session_version: 1,
+        history: [],
+      };
+    }
+
+    const userRec = db.users.find((u) => u.id === me.user.id);
+    const history = (db.login_activities || [])
+      .filter((entry) => entry.user_id === me.user.id)
+      .sort((a, b) => new Date(b.logged_in_at).getTime() - new Date(a.logged_in_at).getTime())
+      .slice(0, 30);
+
+    return {
+      user_id: me.user.id,
+      last_login_at: userRec?.last_login_at || me.last_login_at || history[0]?.logged_in_at || null,
+      current_session_id: me.session_id || history[0]?.id || null,
+      session_version: userRec?.session_version || me.user.session_version || 1,
+      history,
+    };
+  },
+
+  logoutAllDevices() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const now = new Date().toISOString();
+    let nextVersion = 2;
+
+    if (me?.user?.id) {
+      const userRec = db.users.find((u) => u.id === me.user.id);
+      if (userRec) {
+        userRec.session_version = (userRec.session_version || 1) + 1;
+        userRec.updated_at = now;
+        nextVersion = userRec.session_version;
+      }
+      (db.login_activities || []).forEach((entry) => {
+        if (entry.user_id === me.user.id && !entry.revoked) {
+          entry.revoked = true;
+          entry.revoked_at = now;
+        }
+      });
+      saveStorageDB(db);
+    }
+
+    try {
+      localStorage.removeItem('edupulse_token');
+      localStorage.removeItem('edupulse_auth_state');
+    } catch {
+      // ignore
+    }
+
+    return {
+      success: true,
+      session_version: nextVersion,
+      message: 'All active sessions and devices have been signed out securely.',
+    };
+  },
+
+  // Feedback & Bug Reports (Offline Parity)
+  submitFeedback(payload: {
+    category: 'bug' | 'feature' | 'ui_theme' | 'general';
+    rating?: number;
+    subject: string;
+    message: string;
+    current_view?: string;
+  }) {
+    if (!payload.subject?.trim() || !payload.message?.trim()) {
+      throw new Error('Please provide both a subject and feedback message.');
+    }
+    const db = getStorageDB();
+    const me = this.getMe();
+    const dev = getClientDeviceSummary();
+    const now = new Date().toISOString();
+
+    const upperRole = String(me?.user?.role || '').toUpperCase();
+    const userRole: UserFeedbackItem['user_role'] = !me?.user
+      ? 'GUEST'
+      : isSuperAdminEmail(me.user.email)
+      ? 'ADMIN'
+      : upperRole === 'TEACHER'
+      ? 'TEACHER'
+      : 'STUDENT';
+
+    const item: UserFeedbackItem = {
+      id: `fb-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: me?.user?.id,
+      user_name: me?.teacher?.name || me?.student?.name || me?.user?.name || 'Local User',
+      user_email: me?.user?.email || '',
+      user_role: userRole,
+      academy_id: me?.teacher?.academy_id || me?.teacher?.id || me?.student?.teacher_id,
+      academy_name: me?.teacher?.academy_name || me?.teacher?.institution || me?.student?.academy_name || 'Academiq Campus',
+      category: payload.category || 'general',
+      rating: typeof payload.rating === 'number' && payload.rating >= 1 && payload.rating <= 5 ? payload.rating : undefined,
+      subject: payload.subject.trim().slice(0, 140),
+      message: payload.message.trim().slice(0, 2000),
+      current_view: payload.current_view?.slice(0, 60),
+      device_label: dev.device_label,
+      status: 'open',
+      created_at: now,
+      updated_at: now,
+    };
+
+    if (!Array.isArray(db.feedback_reports)) db.feedback_reports = [];
+    db.feedback_reports.unshift(item);
+    saveStorageDB(db);
+    return {
+      success: true,
+      feedback: item,
+      message: 'Thank you! Feedback saved locally.',
+    };
+  },
+
+  getMyFeedback() {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const userId = me?.user?.id;
+    const list = (db.feedback_reports || [])
+      .filter((f) => (!userId ? false : f.user_id === userId))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return { feedback: list };
+  },
+
+  getAdminSecurityActivity() {
+    const db = getStorageDB();
+    const activities = [...(db.login_activities || [])].sort(
+      (a, b) => new Date(b.logged_in_at).getTime() - new Date(a.logged_in_at).getTime()
+    );
+
+    const userSummaries = db.users.map((u) => {
+      const teacherRec = db.teachers.find((t) => t.user_id === u.id);
+      const studentRec = db.students.find((s) => s.user_id === u.id);
+      const userLogs = activities.filter((a) => a.user_id === u.id);
+      const latest = userLogs[0];
+      return {
+        user_id: u.id,
+        name: teacherRec?.name || studentRec?.name || u.name,
+        email: u.email,
+        role: isSuperAdminEmail(u.email) ? 'ADMIN' : String(u.role || '').toUpperCase() === 'TEACHER' ? 'TEACHER' : 'STUDENT',
+        login_id: teacherRec?.teacher_id || studentRec?.student_id || u.email,
+        academy_name: teacherRec?.academy_name || teacherRec?.institution || studentRec?.academy_name || 'Academiq Campus',
+        is_active: u.is_active !== false && (studentRec ? studentRec.is_active !== false : true),
+        is_super_admin: isSuperAdminEmail(u.email),
+        session_version: u.session_version || 1,
+        last_login_at: u.last_login_at || latest?.logged_in_at || null,
+        last_device_label: latest?.device_label || 'No recorded login yet',
+        last_ip_address: latest?.ip_address || 'Local Device',
+        total_logins: userLogs.length,
+        active_sessions: userLogs.filter((l) => !l.revoked && l.session_version === (u.session_version || 1)).length,
+      };
+    });
+
+    userSummaries.sort((a, b) => {
+      const aTime = a.last_login_at ? new Date(a.last_login_at).getTime() : 0;
+      const bTime = b.last_login_at ? new Date(b.last_login_at).getTime() : 0;
+      return bTime - aTime;
+    });
+
+    return {
+      user_summaries: userSummaries,
+      history: activities.slice(0, 250),
+    };
+  },
+
+  adminLogoutAllUser(userId: string) {
+    const db = getStorageDB();
+    const userRec = db.users.find((u) => u.id === userId);
+    if (!userRec) throw new Error('User account not found.');
+    const now = new Date().toISOString();
+    userRec.session_version = (userRec.session_version || 1) + 1;
+    userRec.updated_at = now;
+    (db.login_activities || []).forEach((entry) => {
+      if (entry.user_id === userId && !entry.revoked) {
+        entry.revoked = true;
+        entry.revoked_at = now;
+      }
+    });
+    saveStorageDB(db);
+    return {
+      success: true,
+      user_id: userRec.id,
+      session_version: userRec.session_version,
+      message: `All active sessions for ${userRec.name} have been signed out.`,
+    };
+  },
+
+  getAdminFeedback() {
+    const db = getStorageDB();
+    const feedback = [...(db.feedback_reports || [])].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+    return {
+      feedback,
+      counts: {
+        total: feedback.length,
+        open: feedback.filter((f) => f.status === 'open').length,
+        reviewed: feedback.filter((f) => f.status === 'reviewed').length,
+        resolved: feedback.filter((f) => f.status === 'resolved').length,
+      },
+    };
+  },
+
+  updateAdminFeedback(id: string, payload: { status?: 'open' | 'reviewed' | 'resolved'; admin_note?: string }) {
+    const db = getStorageDB();
+    const item = (db.feedback_reports || []).find((f) => f.id === id);
+    if (!item) throw new Error('Feedback entry not found.');
+    if (payload.status) item.status = payload.status;
+    if (payload.admin_note !== undefined) item.admin_note = payload.admin_note.trim().slice(0, 600);
+    item.updated_at = new Date().toISOString();
+    saveStorageDB(db);
+    return { success: true, feedback: item };
+  },
+
+  getAdminPasswordUpdates(): { updates: StudentPasswordUpdateLog[]; unread_count: number } {
+    const db = getStorageDB();
+    const updates = [...(db.password_updates || [])].sort(
+      (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+    );
+    return {
+      updates,
+      unread_count: updates.filter((u) => !u.seen_by_admin).length,
+    };
+  },
+
+  markAdminPasswordUpdatesSeen(id?: string): { success: boolean; unread_count: number } {
+    const db = getStorageDB();
+    const me = this.getMe();
+    const userId = me?.user?.id;
+    if (!Array.isArray(db.password_updates)) db.password_updates = [];
+    db.password_updates.forEach((item) => {
+      if (!id || item.id === id) {
+        item.seen_by_admin = true;
+      }
+    });
+    (db.notifications || []).forEach((n) => {
+      if (
+        n.type === 'security' &&
+        (!id || n.reference_id === id) &&
+        (n.user_id === userId || n.user_id === 'super-admin')
+      ) {
+        n.is_read = true;
+      }
+    });
+    saveStorageDB(db);
+    return {
+      success: true,
+      unread_count: db.password_updates.filter((u) => !u.seen_by_admin).length,
+    };
+  },
 };
-
-

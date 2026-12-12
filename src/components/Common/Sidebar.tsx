@@ -22,14 +22,24 @@ import {
   Landmark,
   CalendarClock,
   FileSpreadsheet,
+  Trophy,
+  Timer,
+  GraduationCap,
   X,
+  Compass,
+  MessageSquarePlus,
+  Shield,
 } from 'lucide-react';
+import { usePreferences } from '../../context/PreferencesContext';
 
 interface SidebarProps {
   currentView?: string;
   activeView?: string;
   onNavigate?: (view: string) => void;
   onSelectView?: (view: string) => void;
+  onOpenFeedback?: () => void;
+  onOpenLegalHelp?: (tab?: 'privacy' | 'terms' | 'help') => void;
+  onReplayTour?: () => void;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -45,10 +55,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onNavigate,
   onSelectView,
+  onOpenFeedback,
+  onOpenLegalHelp,
+  onReplayTour,
   isOpen,
   onClose,
 }) => {
   const { user, teacher, student, role, hasFeature } = useAuth();
+  const { t, language } = usePreferences();
   const current = currentView || activeView || 'dashboard';
 
   const handleSelect = (viewId: string) => {
@@ -67,51 +81,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canUseParentReport = hasFeature('parent_weekly_report');
 
   const teacherNavItems: NavItem[] = [
-    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-    { id: 'students', label: 'Students', icon: Users },
-    { id: 'classes', label: 'Classes & Batches', icon: Layers },
-    { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
-    { id: 'notes', label: 'Study Notes', icon: BookOpen },
-    { id: 'doubts', label: 'Doubt Resolution', icon: MessageSquare },
-    { id: 'community', label: 'Class Community', icon: MessagesSquare },
-    { id: 'gallery', label: 'Photo Gallery', icon: Camera },
-    { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
-    { id: 'tests', label: 'Mock Tests', icon: HelpCircle },
-    { id: 'marks', label: 'Marks & Results', icon: Award },
-    { id: 'announcements', label: 'Notices', icon: Megaphone },
-    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
+    { id: 'dashboard', label: t('menu.overview'), icon: LayoutDashboard },
+    { id: 'students', label: t('menu.students'), icon: Users },
+    { id: 'classes', label: t('menu.classes'), icon: Layers },
+    { id: 'promotion', label: t('menu.promotion'), icon: GraduationCap },
+    { id: 'attendance', label: t('menu.attendance'), icon: CalendarCheck },
+    { id: 'notes', label: t('menu.materials'), icon: BookOpen },
+    { id: 'doubts', label: t('menu.doubts'), icon: MessageSquare },
+    { id: 'community', label: t('menu.community'), icon: MessagesSquare },
+    { id: 'gallery', label: t('menu.gallery'), icon: Camera },
+    { id: 'leaderboard', label: t('menu.leaderboard'), icon: Trophy },
+    { id: 'assignments', label: t('menu.assignments'), icon: FileCheck2 },
+    { id: 'tests', label: t('menu.tests'), icon: HelpCircle },
+    { id: 'marks', label: t('menu.marks'), icon: Award },
+    { id: 'announcements', label: t('menu.announcements'), icon: Megaphone },
+    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: t('menu.leavePtm'), icon: CalendarClock }] : []),
     ...(canUseParentReport
-      ? [{ id: 'parent-report', label: 'Parent Reports', icon: FileSpreadsheet }]
+      ? [{ id: 'parent-report', label: t('menu.parentReports'), icon: FileSpreadsheet }]
       : []),
-    { id: 'reports', label: 'Reports', icon: FileText },
-    { id: 'school-profile', label: 'School Profile', icon: Landmark },
-    { id: 'staff', label: 'Faculty Hub', icon: Building2 },
-    { id: 'profile', label: 'My Profile', icon: Settings },
+    { id: 'reports', label: t('menu.reports'), icon: FileText },
+    { id: 'school-profile', label: t('menu.schoolProfile'), icon: Landmark },
+    { id: 'staff', label: t('menu.academy'), icon: Building2 },
+    { id: 'profile', label: t('menu.profile'), icon: Settings },
   ];
 
   const studentNavItems: NavItem[] = [
-    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-    { id: 'notes', label: 'Study Library', icon: BookOpen },
-    { id: 'doubts', label: 'Ask Doubts', icon: MessageSquare },
-    { id: 'community', label: 'Class Community', icon: MessagesSquare },
-    { id: 'gallery', label: 'Photo Gallery', icon: Camera },
-    { id: 'tests', label: 'Mock Tests', icon: HelpCircle },
-    { id: 'assignments', label: 'Homework', icon: FileCheck2 },
-    { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
-    { id: 'marks', label: 'Marks & Scorecard', icon: Award },
-    { id: 'announcements', label: 'Notices', icon: Megaphone },
-    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: 'Leave & PTM', icon: CalendarClock }] : []),
+    { id: 'dashboard', label: t('menu.overview'), icon: LayoutDashboard },
+    { id: 'study-planner', label: t('menu.studyPlanner'), icon: Timer },
+    { id: 'notes', label: t('menu.materials'), icon: BookOpen },
+    { id: 'doubts', label: t('menu.doubts'), icon: MessageSquare },
+    { id: 'community', label: t('menu.community'), icon: MessagesSquare },
+    { id: 'gallery', label: t('menu.gallery'), icon: Camera },
+    { id: 'leaderboard', label: t('menu.leaderboard'), icon: Trophy },
+    { id: 'classmates', label: t('menu.classmates'), icon: Users },
+    { id: 'tests', label: t('menu.tests'), icon: HelpCircle },
+    { id: 'assignments', label: t('menu.assignments'), icon: FileCheck2 },
+    { id: 'attendance', label: t('menu.attendance'), icon: CalendarCheck },
+    { id: 'marks', label: t('menu.marks'), icon: Award },
+    { id: 'announcements', label: t('menu.announcements'), icon: Megaphone },
+    ...(canUseLeavePtm ? [{ id: 'leave-ptm', label: t('menu.leavePtm'), icon: CalendarClock }] : []),
     ...(canUseParentReport
-      ? [{ id: 'parent-report', label: 'Parent Summary', icon: FileSpreadsheet }]
+      ? [{ id: 'parent-report', label: t('menu.parentReports'), icon: FileSpreadsheet }]
       : []),
-    { id: 'school-profile', label: 'School Info', icon: Landmark },
-    { id: 'profile', label: 'My Profile', icon: User },
+    { id: 'school-profile', label: t('menu.schoolProfile'), icon: Landmark },
+    { id: 'profile', label: t('menu.profile'), icon: User },
   ];
 
   const isSuperAdmin = isSuperAdminUser(user, teacher, student);
   const baseNavItems = isTeacher ? teacherNavItems : studentNavItems;
   const navItems: NavItem[] = isSuperAdmin
-    ? [{ id: 'platform-admin', label: 'Admin Control Center', icon: ShieldCheck }, ...baseNavItems]
+    ? [{ id: 'platform-admin', label: t('menu.admin'), icon: ShieldCheck }, ...baseNavItems]
     : baseNavItems;
 
   return (
@@ -213,6 +232,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
             );
           })}
         </nav>
+
+        {/* Quick Help, Tour & Feedback Strip */}
+        {(onOpenFeedback || onOpenLegalHelp || onReplayTour) && (
+          <div className="px-3 py-2 border-t border-white/10 bg-white/5 flex flex-wrap gap-1.5">
+            {onReplayTour && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onReplayTour();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <Compass className="w-3 h-3 text-amber-300" />
+                <span>{language === 'hi' ? 'टूर' : 'Tour'}</span>
+              </button>
+            )}
+            {onOpenFeedback && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFeedback();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <MessageSquarePlus className="w-3 h-3 text-emerald-300" />
+                <span>{language === 'hi' ? 'फीडबैक' : 'Feedback'}</span>
+              </button>
+            )}
+            {onOpenLegalHelp && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenLegalHelp('privacy');
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <Shield className="w-3 h-3 text-indigo-300" />
+                <span>{language === 'hi' ? 'प्राइवेसी/सहायता' : 'Legal & FAQ'}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Bottom: Credits & Contact requested by user */}
         <div className="p-3.5 border-t border-white/10 bg-white/5 text-[11px] text-slate-300 space-y-1">

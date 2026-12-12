@@ -225,6 +225,58 @@
   "chat_contacts": [],
   "chat_sessions": [
     {
+      "id": "chk-1",
+      "visitor_name": "Guest Visitor",
+      "visitor_email": "",
+      "visitor_phone": "",
+      "visitor_status": "Visitor",
+      "user_id": "",
+      "user_role": "GUEST",
+      "academy_id": "",
+      "academy_name": "Academiq",
+      "opened_at": "2026-12-10T12:06:21.096Z",
+      "last_activity_at": "2026-12-10T12:06:40.405Z",
+      "info_submitted": false,
+      "reviewed": false,
+      "messages": [
+        {
+          "id": "cmsg_1796904381096_u",
+          "role": "user",
+          "text": "What is Newton second law?",
+          "timestamp": "2026-12-10T12:06:21.096Z"
+        },
+        {
+          "id": "cmsg_1796904400405_a",
+          "role": "assistant",
+          "text": "**Newton's Second Law of Motion** states that the acceleration of an object depends directly upon the net force acting upon the object, and inversely upon the mass of the object. \n\nHere are the key points to understand:\n\n- **The Formula:** It is famously expressed by the equation:\n  $$\\mathbf{F} = m \\cdot a$$\n  *(Where **$F$** is the net force applied, **$m$** is the mass of the object, and **$a$** is the resulting acceleration.)*\n\n- **Force & Acceleration:** The greater the force applied to an object, the faster it will accelerate (change its speed or direction).\n- **Mass & Inertia:** The heavier (more mass) an object is, the harder it is to accelerate using the same amount of force.\n- **Real-World Example:** Pushing an empty shopping cart is easy because its mass is low, so it accelerates quickly. Pushing a fully loaded shopping cart requires much more force to achieve the same acceleration because its mass is much higher.",
+          "timestamp": "2026-12-10T12:06:40.405Z"
+        }
+      ]
+    },
+    {
+      "id": "probe-1",
+      "visitor_name": "Guest Visitor",
+      "visitor_email": "",
+      "visitor_phone": "",
+      "visitor_status": "Visitor",
+      "user_id": "",
+      "user_role": "GUEST",
+      "academy_id": "",
+      "academy_name": "Academiq",
+      "opened_at": "2026-12-10T12:00:54.423Z",
+      "last_activity_at": "2026-12-10T12:00:54.423Z",
+      "info_submitted": false,
+      "reviewed": false,
+      "messages": [
+        {
+          "id": "cmsg_1796904054423_u",
+          "role": "user",
+          "text": "What is photosynthesis in 1 sentence?",
+          "timestamp": "2026-12-10T12:00:54.423Z"
+        }
+      ]
+    },
+    {
       "id": "csess_1796657864231_5hovv9",
       "visitor_name": "Alok",
       "visitor_email": "alokkumar02012@gmail.com",
@@ -246,5 +298,12 @@
   "question_bank": [],
   "leave_requests": [],
   "ptm_schedules": [],
-  "admit_card_configs": []
+  "admit_card_configs": [],
+  "community_posts": [],
+  "gallery_photos": [],
+  "badge_awards": [],
+  "study_exams": [],
+  "study_tasks": [],
+  "study_sessions": [],
+  "academic_archives": []
 }

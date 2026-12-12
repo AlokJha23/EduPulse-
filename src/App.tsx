@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { PreferencesProvider, usePreferences } from './context/PreferencesContext';
 import { LoginView } from './components/Auth/LoginView';
 import { ForcePasswordChangeModal } from './components/Auth/ForcePasswordChangeModal';
 import { Navbar } from './components/Common/Navbar';
@@ -11,6 +12,9 @@ import { NetworkStatusIndicator } from './components/Common/NetworkStatusIndicat
 import { SupportChatWidget } from './components/Common/SupportChatWidget';
 import { CookieConsentBanner } from './components/Common/CookieConsentBanner';
 import { NotFoundPage } from './components/Common/NotFoundPage';
+import { LegalHelpModal, LegalHelpTab } from './components/Common/LegalHelpModal';
+import { FeedbackModal } from './components/Common/FeedbackModal';
+import { OnboardingTourModal } from './components/Common/OnboardingTourModal';
 import { isViewAllowedForRole, isSuperAdminUser } from './utils/rbac';
 import {
   getRouteSeoMetadata,
@@ -31,6 +35,18 @@ const StudentCommunityHub = lazy(() =>
 );
 const ClassGallery = lazy(() =>
   import('./components/Common/ClassGallery').then((m) => ({ default: m.ClassGallery }))
+);
+const StreaksBadgesHub = lazy(() =>
+  import('./components/Common/StreaksBadgesHub').then((m) => ({ default: m.StreaksBadgesHub }))
+);
+const ClassMembersDirectory = lazy(() =>
+  import('./components/Student/ClassMembersDirectory').then((m) => ({ default: m.ClassMembersDirectory }))
+);
+const AcademicPromotionConsole = lazy(() =>
+  import('./components/Common/AcademicPromotionConsole').then((m) => ({ default: m.AcademicPromotionConsole }))
+);
+const StudyPlannerHub = lazy(() =>
+  import('./components/Student/StudyPlannerHub').then((m) => ({ default: m.StudyPlannerHub }))
 );
 const SchoolProfileSection = lazy(() =>
   import('./components/Common/SchoolProfileSection').then((m) => ({ default: m.SchoolProfileSection }))
@@ -126,6 +142,7 @@ const VIEW_TO_SEO_PATH: Record<string, string> = {
 
 const AppContent: React.FC = () => {
   const { user, teacher, student, role, isLoading, mustChangePassword, setMustChangePassword, hasFeature } = useAuth();
+  const { t, isDark, toggleTheme, language, toggleLanguage } = usePreferences();
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
@@ -138,8 +155,42 @@ const AppContent: React.FC = () => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [legalHelpModal, setLegalHelpModal] = useState<{ open: boolean; tab: LegalHelpTab }>({
+    open: false,
+    tab: 'privacy',
+  });
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   const isNotFound = !isKnownAppPath(pathname);
+
+  const openLegalHelp = (tab: LegalHelpTab = 'privacy') => {
+    setLegalHelpModal({ open: true, tab });
+  };
+
+  // Auto-open 4-step Onboarding Quick Tour once for first-time authenticated users
+  useEffect(() => {
+    if (!user || isLoading || mustChangePassword || isNotFound) return;
+    const tourKey = `academiq_tour_done_${user.id}`;
+    try {
+      if (!localStorage.getItem(tourKey)) {
+        setTourOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, [user, isLoading, mustChangePassword, isNotFound]);
+
+  const handleCloseTour = () => {
+    setTourOpen(false);
+    if (user?.id) {
+      try {
+        localStorage.setItem(`academiq_tour_done_${user.id}`, '1');
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname);
@@ -355,6 +406,9 @@ const AppContent: React.FC = () => {
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenSchoolProfile={() => handleNavigate('school-profile')}
         onOpenAdminConsole={() => handleNavigate('platform-admin')}
+        onOpenFeedback={() => setFeedbackModalOpen(true)}
+        onOpenLegalHelp={(tab) => openLegalHelp(tab || 'help')}
+        onReplayTour={() => setTourOpen(true)}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         isSidebarOpen={isSidebarOpen}
         activeView={currentView}
@@ -367,6 +421,9 @@ const AppContent: React.FC = () => {
           activeView={currentView}
           onNavigate={handleNavigate}
           onSelectView={handleNavigate}
+          onOpenFeedback={() => setFeedbackModalOpen(true)}
+          onOpenLegalHelp={(tab) => openLegalHelp(tab || 'privacy')}
+          onReplayTour={() => setTourOpen(true)}
           isOpen={isSidebarOpen}
           onClose={() => setIsSidebarOpen(false)}
         />
@@ -380,7 +437,8 @@ const AppContent: React.FC = () => {
                 {currentView === 'students' && (
                   <StudentManagement initialDetailStudentId={initialDetailId} />
                 )}
-                {currentView === 'classes' && <ClassManagement />}
+                {currentView === 'classes' && <ClassManagement onNavigate={handleNavigate} />}
+                {currentView === 'promotion' && <AcademicPromotionConsole mode="teacher" />}
                 {currentView === 'attendance' && <AttendanceTracker />}
                 {currentView === 'notes' && (
                   <NotesManager initialDetailMaterialId={initialDetailId} />
@@ -396,6 +454,7 @@ const AppContent: React.FC = () => {
                     currentTeacherId={teacher?.id}
                   />
                 )}
+                {currentView === 'leaderboard' && <StreaksBadgesHub mode="teacher" />}
                 {currentView === 'assignments' && (
                   <AssignmentManager initialDetailAssignmentId={initialDetailId} />
                 )}
@@ -413,9 +472,15 @@ const AppContent: React.FC = () => {
                 {currentView === 'reports' && <ReportsManager />}
                 {currentView === 'school-profile' && <SchoolProfileSection mode="teacher" />}
                 {currentView === 'staff' && <FacultyCollaboration />}
-                {currentView === 'profile' && <TeacherProfileSettings />}
+                {currentView === 'profile' && (
+                  <TeacherProfileSettings
+                    onOpenLegalHelp={(tab) => openLegalHelp(tab || 'help')}
+                    onOpenFeedback={() => setFeedbackModalOpen(true)}
+                    onReplayTour={() => setTourOpen(true)}
+                  />
+                )}
                 {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
-                  <PlatformAdminConsole />
+                  <PlatformAdminConsole initialSection={initialDetailId} />
                 )}
               </>
             )}
@@ -423,6 +488,7 @@ const AppContent: React.FC = () => {
             {isStudent && (
               <>
                 {currentView === 'dashboard' && <StudentDashboard onNavigate={handleNavigate} />}
+                {currentView === 'study-planner' && <StudyPlannerHub />}
                 {currentView === 'notes' && (
                   <StudentNotesLibrary initialDetailMaterialId={initialDetailId} />
                 )}
@@ -433,6 +499,8 @@ const AppContent: React.FC = () => {
                 {currentView === 'gallery' && (
                   <ClassGallery role="STUDENT" currentUserId={user.id} />
                 )}
+                {currentView === 'leaderboard' && <StreaksBadgesHub mode="student" />}
+                {currentView === 'classmates' && <ClassMembersDirectory />}
                 {currentView === 'assignments' && (
                   <StudentAssignments initialDetailAssignmentId={initialDetailId} />
                 )}
@@ -451,13 +519,76 @@ const AppContent: React.FC = () => {
                   <ParentReportHub mode="student" />
                 )}
                 {currentView === 'school-profile' && <SchoolProfileSection mode="student" />}
-                {currentView === 'profile' && <StudentProfile />}
+                {currentView === 'profile' && (
+                  <StudentProfile
+                    onOpenLegalHelp={(tab) => openLegalHelp(tab || 'help')}
+                    onOpenFeedback={() => setFeedbackModalOpen(true)}
+                    onReplayTour={() => setTourOpen(true)}
+                  />
+                )}
                 {currentView === 'platform-admin' && isSuperAdminUser(user, teacher, student) && (
                   <PlatformAdminConsole />
                 )}
               </>
             )}
           </Suspense>
+
+          {/* Compact Legal, Feedback, Tour & Quick Preferences Footer */}
+          <footer className="mt-10 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 print:hidden">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => openLegalHelp('privacy')}
+                className="hover:text-indigo-700 underline underline-offset-2 cursor-pointer"
+              >
+                {t('footer.privacy')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegalHelp('terms')}
+                className="hover:text-indigo-700 underline underline-offset-2 cursor-pointer"
+              >
+                {t('footer.terms')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegalHelp('help')}
+                className="hover:text-indigo-700 underline underline-offset-2 cursor-pointer"
+              >
+                {t('footer.helpFaq')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFeedbackModalOpen(true)}
+                className="hover:text-emerald-700 font-semibold underline underline-offset-2 cursor-pointer"
+              >
+                {t('footer.feedback')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTourOpen(true)}
+                className="hover:text-indigo-700 underline underline-offset-2 cursor-pointer"
+              >
+                {t('footer.tour')}
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleLanguage}
+                className="px-2 py-0.5 rounded-md border border-slate-200 hover:border-indigo-300 font-semibold cursor-pointer"
+              >
+                {language === 'hi' ? 'EN / हिं' : 'EN / हिं'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="px-2 py-0.5 rounded-md border border-slate-200 hover:border-indigo-300 font-semibold cursor-pointer"
+              >
+                {isDark ? t('nav.lightMode') : t('nav.darkMode')}
+              </button>
+            </div>
+          </footer>
         </main>
       </div>
 
@@ -491,14 +622,43 @@ const AppContent: React.FC = () => {
       <NetworkStatusIndicator />
       <SupportChatWidget />
       <CookieConsentBanner hasBottomNav />
+
+      <LegalHelpModal
+        open={legalHelpModal.open}
+        initialTab={legalHelpModal.tab}
+        onClose={() => setLegalHelpModal((prev) => ({ ...prev, open: false }))}
+        onStartTour={() => setTourOpen(true)}
+        onOpenFeedback={() => setFeedbackModalOpen(true)}
+      />
+
+      <FeedbackModal
+        open={feedbackModalOpen}
+        currentView={currentView}
+        onClose={() => setFeedbackModalOpen(false)}
+      />
+
+      <OnboardingTourModal
+        open={tourOpen}
+        role={
+          isSuperAdminUser(user, teacher, student)
+            ? 'ADMIN'
+            : isTeacher
+            ? 'TEACHER'
+            : 'STUDENT'
+        }
+        onClose={handleCloseTour}
+      />
     </div>
   );
 };
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <PreferencesProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </PreferencesProvider>
   );
 }
+

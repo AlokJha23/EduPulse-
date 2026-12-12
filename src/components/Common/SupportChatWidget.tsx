@@ -259,6 +259,45 @@ export const SupportChatWidget: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [activeChatMode, setActiveChatMode] = useState<'ai' | 'manual' | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const detectMode = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!cancelled) {
+          setIsBrowserOnline(false);
+          setActiveChatMode('manual');
+        }
+        return;
+      }
+      const status = await api.chatbot.getStatus();
+      if (!cancelled) {
+        setActiveChatMode(status.mode);
+      }
+    };
+
+    detectMode();
+
+    const onOnline = () => {
+      setIsBrowserOnline(true);
+      detectMode();
+    };
+    const onOffline = () => {
+      setIsBrowserOnline(false);
+      setActiveChatMode('manual');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [isOpen]);
 
   const [contactSaving, setContactSaving] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
@@ -283,24 +322,24 @@ export const SupportChatWidget: React.FC = () => {
   const quickPrompts = useMemo(() => {
     if (isTeacher) {
       return [
-        'How do I add new students?',
-        'How to share notes with students?',
+        'How do I promote a class to the next year?',
+        'How do I add new students & bulk CSV?',
         'How to create a CBT online test?',
-        'How to set school profile & logo?',
+        'Explain Newton’s laws of motion in simple Hinglish',
       ];
     }
     if (isStudent) {
       return [
-        'Where can I find uploaded notes?',
+        'How does the Study Planner & Pomodoro timer work?',
+        'Where can I see my archived old class marks?',
         'How to ask a doubt to teachers?',
-        'How to take an online CBT test?',
-        'How to check my attendance & marks?',
+        'Explain Photosynthesis in simple Hinglish',
       ];
     }
     return [
       'How do students log in?',
-      'How do teachers sign up with school logo?',
       'What features are in this platform?',
+      'How do teachers sign up with school logo?',
       'Mujhe Hindi / Hinglish me madad chahiye',
     ];
   }, [isTeacher, isStudent]);
@@ -369,19 +408,12 @@ export const SupportChatWidget: React.FC = () => {
     }
   };
 
-  const handleSendMessage = async (textOverride?: string) => {
+  const handleSendMessage = async (textOverride?: string, options?: { forceManual?: boolean; isRetry?: boolean }) => {
     const textToSend = (textOverride ?? input).trim();
     if (!textToSend || isSending) return;
 
     setErrorMsg(null);
     setLastFailedPrompt(null);
-
-    const userMessage: ChatMessage = {
-      id: `usr-${Date.now()}`,
-      role: 'user',
-      text: textToSend,
-      timestamp: new Date().toISOString(),
-    };
 
     const historyPayload = messages
       .filter((m) => m.id !== 'welcome-1')
@@ -391,27 +423,23 @@ export const SupportChatWidget: React.FC = () => {
     if (!textOverride) {
       setInput('');
     }
-    setMessages((prev) => [...prev, userMessage]);
+    if (!options?.isRetry) {
+      const userMessage: ChatMessage = {
+        id: `usr-${Date.now()}`,
+        role: 'user',
+        text: textToSend,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, userMessage]);
+    }
     setIsSending(true);
 
     try {
       let replyText = '';
       let replyTimestamp = new Date().toISOString();
+      let modeUsed: 'ai' | 'manual' = isBrowserOnline && !options?.forceManual ? 'ai' : 'manual';
 
-      try {
-        const res = await api.chatbot.sendMessage({
-          sessionId,
-          message: textToSend,
-          history: historyPayload,
-          visitorName: contact.name || user?.name,
-          visitorEmail: contact.email || user?.email,
-          visitorPhone: contact.phone || user?.phone,
-          visitorStatus: contact.status || effectiveRole,
-        });
-        replyText = res.reply;
-        replyTimestamp = res.timestamp || replyTimestamp;
-      } catch {
-        // Built-in local fallback so chatbot keeps working 100% offline / without backend API
+      if (options?.forceManual || !isBrowserOnline) {
         replyText = generateSmartChatbotReply({
           message: textToSend,
           history: historyPayload,
@@ -426,7 +454,23 @@ export const SupportChatWidget: React.FC = () => {
             visitorStatus: contact.status || effectiveRole || undefined,
           },
         });
+        modeUsed = 'manual';
+      } else {
+        const res = await api.chatbot.sendMessage({
+          sessionId,
+          message: textToSend,
+          history: historyPayload,
+          visitorName: contact.name || user?.name,
+          visitorEmail: contact.email || user?.email,
+          visitorPhone: contact.phone || user?.phone,
+          visitorStatus: contact.status || effectiveRole,
+        });
+        replyText = res.reply;
+        replyTimestamp = res.timestamp || replyTimestamp;
+        modeUsed = res.mode === 'ai' ? 'ai' : 'manual';
       }
+
+      setActiveChatMode(modeUsed);
 
       const assistantMsg: ChatMessage = {
         id: `ast-${Date.now()}`,
@@ -535,8 +579,16 @@ export const SupportChatWidget: React.FC = () => {
                   {schoolName} Assistant
                 </h3>
                 <p className="text-[11px] text-indigo-200 flex items-center gap-1 truncate">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-                  Online • Help Desk
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full inline-block ${
+                      !isBrowserOnline || activeChatMode === 'manual' ? 'bg-amber-300' : 'bg-emerald-400'
+                    }`}
+                  />
+                  {!isBrowserOnline
+                    ? 'Offline • Manual Guide'
+                    : activeChatMode === 'manual'
+                    ? 'Manual Guide • Help Desk'
+                    : 'Smart AI • Help Desk'}
                 </p>
               </div>
             </div>
@@ -822,21 +874,32 @@ export const SupportChatWidget: React.FC = () => {
                   </div>
                 )}
 
-                {/* Inline Error Banner with Retry */}
+                {/* Inline Error Banner with Retry & Manual Mode Fallback */}
                 {errorMsg && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start justify-between gap-2">
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs space-y-2">
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>{errorMsg}</span>
                     </div>
                     {lastFailedPrompt && (
-                      <button
-                        type="button"
-                        onClick={() => handleSendMessage(lastFailedPrompt)}
-                        className="px-2 py-1 rounded-md bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 shrink-0"
-                      >
-                        Retry
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <button
+                          type="button"
+                          onClick={() => handleSendMessage(lastFailedPrompt, { isRetry: true })}
+                          className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700"
+                        >
+                          Retry
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSendMessage(lastFailedPrompt, { forceManual: true, isRetry: true })
+                          }
+                          className="px-2.5 py-1 rounded-md bg-white border border-rose-200 text-rose-800 text-[11px] font-semibold hover:bg-rose-100"
+                        >
+                          Answer via Manual Guide
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}

@@ -208,20 +208,20 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
       if (lang === 'hinglish') {
         return [
           `Namaste${who}! **${school} Assistant** me aapka swagat hai.`,
-          `Main bina kisi external API ke offline/online dono jagah turant madad kar sakta hoon. Aap mujhse pooch sakte hain:`,
-          `- Teacher Sign Up aur School Setup kaise karein`,
-          `- Student Add karna, Attendance, Notes aur CBT Tests`,
-          `- Student Login, Marks, Doubt Hub aur Password Reset`,
-          `- Basic Maths / Study formulas aur platform help`,
+          `Main offline/unpublished mode me bhi turant madad kar sakta hoon. Aap mujhse pooch sakte hain:`,
+          `- Teacher Sign Up, Students Add karna, Attendance & Marks`,
+          `- **Study Planner & 25-min Pomodoro Timer**, CBT Tests & Notes`,
+          `- **Academic Year Promotion & Archived Records**, Community & Badges`,
+          `- Maths calculations (jaise \`18% of 500\`) aur quick study formulas`,
         ].join('\n');
       }
       return [
         `Hello${who}! Welcome to **${school} Assistant**.`,
-        `I'm your built-in Help Desk & Academic Assistant (always online, zero external API required). You can ask me about:`,
-        `- Teacher Sign Up, School Code & Faculty Passcode`,
-        `- Adding Students, Attendance, Study Notes & CBT Tests`,
-        `- Student Login, Marks, Doubt Hub & Password Reset`,
-        `- Quick Math calculations & study formulas`,
+        `I can help you right away (even offline or unpublished). You can ask me about:`,
+        `- Teacher Sign Up, Adding Students, Attendance & Marks`,
+        `- **Study Planner & 25-min Pomodoro Timer**, Notes & CBT Tests`,
+        `- **Class Promotion & Archive Records**, Community, Gallery & Badges`,
+        `- Quick math calculations (like \`18% of 500\`) & study formulas`,
       ].join('\n');
     },
   },
@@ -611,11 +611,108 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
           ].join('\n'),
   },
   {
+    id: 'study_planner_pomodoro',
+    keywords: ['pomodoro', 'focus timer', 'study planner', 'planner', 'checklist', 'countdown', 'exam date', 'study streak'],
+    phrases: ['focus timer', 'study planner', 'daily checklist', '25 min timer'],
+    priority: 9,
+    reply: (lang) =>
+      lang === 'hinglish'
+        ? [
+            '**Personal Study Planner & 25-Min Focus Timer (Students):**',
+            '- Student Dashboard me **Study Planner** tab kholein.',
+            '- **Exam Targets:** Apne upcoming exams aur date add karein taaki countdown dikhe.',
+            '- **Smart Daily Checklist:** Ek click me **Auto-Plan Today** dabayein — exam urgency, upcoming CBT tests aur weak subjects ke hisaab se checklist khud ban jayegi.',
+            '- **Pomodoro Timer:** `25m Focus` / `5m Short Break` / `15m Long Break` chalayein; har complete session aapke **Study Streak** aur 7-day chart me add hota hai!',
+          ].join('\n')
+        : [
+            '**Personal Study Planner & 25-Min Focus Timer (Students):**',
+            '- Open the **Study Planner** tab in your Student Portal.',
+            '- **Exam Countdown:** Add exam subjects and target dates to track remaining days.',
+            '- **Smart Auto-Plan:** Generate your daily checklist automatically based on exam urgency, upcoming CBT tests, and marks.',
+            '- **Focus Timer:** Run `25m Focus`, `5m Short Break`, or `15m Long Break` sessions to build your daily study streak and 7-day chart.',
+          ].join('\n'),
+  },
+  {
+    id: 'promotion_archives',
+    keywords: ['promotion', 'promote', 'next class', 'archive', 'archives', 'alumni', 'graduated', 'retain', 'academic year'],
+    phrases: ['promote class', 'academic year promotion', 'previous marks', 'old marks', 'archive record'],
+    priority: 9,
+    reply: (lang, ctx) => {
+      const isStu = (ctx.role || '').toUpperCase() === 'STUDENT';
+      if (lang === 'hinglish') {
+        return isStu
+          ? [
+              '**Purane Session ke Marks aur Attendance (Archives):**',
+              '- Jab aap next class me promote hote hain, to aapke purane session ke marks, attendance aur badges delete nahi hote.',
+              '- Apne **Marks** ya **Attendance** tab me upar **Session Switcher** dropdown se purana academic year select karke PDF report card aur attendance record kabhi bhi dekh sakte hain.',
+            ].join('\n')
+          : [
+              '**Academic Year Promotion Engine (Head Teachers & Admin):**',
+              '- **Promotion** tab kholein aur class chunein (jaise `Class 9 → Class 10`, `All Eligible Classes`, ya `Class 12 → Graduated`).',
+              '- Preview me har student ke liye **Promote**, **Retain**, ya **Graduate** decision check karein.',
+              '- Execute karte hi system pehle purane marks, attendance, CBT results aur badges ko **Archive Vault** me safe store karta hai aur phir naye session ke liye class update karta hai.',
+            ].join('\n');
+      }
+      return isStu
+        ? [
+            '**Archived Marks & Attendance Records (Students):**',
+            '- When you are promoted to the next class, all previous marks, attendance logs, and badges stay safely preserved.',
+            '- Use the **Session Switcher** dropdown inside **Marks** or **Attendance** to view past academic years and download archived PDF report cards.',
+          ].join('\n')
+        : [
+            '**Academic Year Promotion Engine (Head Teachers & Admin):**',
+            '- Open the **Promotion** workspace and choose a source class (`Class 9 → Class 10`, `All Eligible Classes`, or `Class 12 → Graduated`).',
+            '- Review per-student **Promote / Retain / Graduate** decisions in the live preview.',
+            '- Executing safely archives marks, attendance, test results, and badges into the **Archive Vault** before advancing classes.',
+          ].join('\n');
+    },
+  },
+  {
+    id: 'community_gallery_badges',
+    keywords: ['community', 'gallery', 'photos', 'badge', 'badges', 'leaderboard', 'topper', 'classmates', 'members'],
+    phrases: ['class community', 'photo gallery', 'classmates directory', 'student badges'],
+    priority: 8,
+    reply: (lang) =>
+      lang === 'hinglish'
+        ? [
+            '**Class Community, Photo Gallery, Badges & Classmates:**',
+            '- **Community:** Har class ka apna alag discussion & doubt space hai jahan students sirf apni class ki posts aur teachers ki replies dekh sakte hain.',
+            '- **Photo Gallery:** Authorized teachers class-wise classroom ya event photos upload kar sakte hain.',
+            '- **Badges & Leaderboard:** Teachers `90%+ Attendance`, `Timely Homework`, `Test Accuracy`, aur `Class Topper` badges assign kar sakte hain — badge history aur school-wide winners sabko dikhte hain.',
+            '- **Classmates:** Students sirf apni hi class ke classmates ka name, photo aur badges dekh sakte hain.',
+          ].join('\n')
+        : [
+            '**Class Community, Photo Gallery, Badges & Classmates:**',
+            '- **Class Community:** Automatic class-isolated feed for notes, polls, and peer discussions overseen by teachers.',
+            '- **Class Photo Gallery:** Authorized teachers can upload class-specific event and classroom albums.',
+            '- **Badges & Leaderboard:** Teachers manage class badges (`90%+ Attendance`, `Timely Homework`, `Test Accuracy`, `Class Topper`) with holder history and school-wide honors.',
+            '- **Classmates Directory:** Shows members belonging strictly to your own class.',
+          ].join('\n'),
+  },
+  {
+    id: 'offline_backup',
+    keywords: ['backup', 'restore', 'vault', 'unpublished', 'export', 'import', 'sync'],
+    phrases: ['backup file', 'offline mode', 'without internet', 'bina internet'],
+    priority: 7,
+    reply: (lang) =>
+      lang === 'hinglish'
+        ? [
+            '**Offline Mode & Portable `.academiq` Backup:**',
+            '- App unpublished ya offline hone par bhi browser local storage me seamlessly chalta hai aur Assistant **Manual Mode** par switch ho jaata hai.',
+            '- Settings / Backup menu se aap `.academiq` JSON vault download karke kisi bhi doosre device par restore ya merge kar sakte hain.',
+          ].join('\n')
+        : [
+            '**Offline Mode & Portable `.academiq` Backup:**',
+            '- When offline or running on an unpublished static host, the portal continues working with local browser storage and switches this Assistant to **Manual Mode**.',
+            '- You can export and restore your `.academiq` portable vault file anytime to sync data across devices.',
+          ].join('\n'),
+  },
+  {
     id: 'academic_formulas',
     keywords: [
       'formula', 'formulas', 'pythagoras', 'quadratic', 'area', 'perimeter', 'newton', 'ohm',
       'photosynthesis', 'trigonometry', 'algebra', 'science', 'math', 'maths', 'physics', 'chemistry',
-      'exam tips', 'study tips', 'padhai',
+      'exam tips', 'study tips', 'padhai', 'volume', 'speed', 'interest',
     ],
     priority: 5,
     reply: (lang, _ctx) =>
@@ -625,6 +722,7 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
             '- **Pythagoras Theorem:** `a² + b² = c²` (Right-angled triangle)',
             '- **Quadratic Formula:** `x = (-b ± √(b² - 4ac)) / (2a)`',
             '- **Circle:** Area = `πr²`, Circumference = `2πr`',
+            '- **Simple Interest:** `SI = (P × R × T) / 100` | **Speed:** `Distance / Time`',
             '- **Percentage:** `(Obtained / Total) × 100`',
             '- **Newton 2nd Law:** `F = m × a` | **Ohm’s Law:** `V = I × R`',
             '- **Tip:** Aap mujhe direct calculation bhi de sakte hain jaise `15% of 480` ya `(24 * 5) + 30`!',
@@ -634,6 +732,7 @@ const KNOWLEDGE_BASE: KnowledgeTopic[] = [
             '- **Pythagoras Theorem:** `a² + b² = c²` (Right triangle)',
             '- **Quadratic Formula:** `x = (-b ± √(b² - 4ac)) / (2a)`',
             '- **Circle:** Area = `πr²`, Circumference = `2πr`',
+            '- **Simple Interest:** `SI = (P × R × T) / 100` | **Speed:** `Distance / Time`',
             '- **Percentage:** `(Obtained / Total) × 100`',
             '- **Newton’s 2nd Law:** `F = m × a` | **Ohm’s Law:** `V = I × R`',
             '- **Tip:** You can also send me math calculations directly like `15% of 480` or `(24 * 5) + 30`!',
@@ -733,23 +832,25 @@ export function generateSmartChatbotReply(params: {
     return bestTopic.reply(lang, ctx);
   }
 
-  // 3. Helpful fallback menu (never errors, always guides user)
+  // 3. Helpful fallback menu (never errors, always guides user in Manual Mode)
   const school = ctx.academyName || 'Academiq';
   if (lang === 'hinglish') {
     return [
-      `Main **${school} Built-in Assistant** hoon! Aapke sawaal ke liye main in topics par turant madad kar sakta hoon:`,
-      '- **Account & Login:** `Teacher Sign Up`, `Student Login`, `Password Reset`',
-      '- **Classroom Tools:** `Add Students`, `Attendance`, `Study Notes`, `CBT Online Tests`, `Assignments`, `Doubt Hub`',
-      '- **School Info & Maths:** `School Profile & Logo`, `Formula`, ya direct calculation (jaise `25 * 12` ya `18% of 500`)',
-      'Kripya inme se kisi keyword ke saath apna sawaal poochein!',
+      `Main **${school} Manual Assistant** hoon (Offline / Unpublished mode)! Open-ended AI sawaal live internet & published server par kaam karte hain, aur abhi main in topics par turant madad kar sakta hoon:`,
+      '- **Account & Access:** `Teacher Sign Up`, `Student Login`, `Password Reset`',
+      '- **Academic Tools:** `Add Students`, `Attendance`, `Marks`, `Study Notes`, `CBT Tests`, `Assignments`, `Doubt Hub`',
+      '- **Smart Modules:** `Study Planner / Pomodoro`, `Class Promotion & Archives`, `Community`, `Gallery`, `Badges`',
+      '- **Study & Maths:** `Formulas` ya direct calculation (jaise `25 * 12` ya `18% of 500`)',
+      'Kripya inme se kisi topic ke saath apna sawaal poochein!',
     ].join('\n');
   }
 
   return [
-    `I'm the **${school} Built-in Assistant**! Here is what I can help you with right away:`,
+    `I'm running in **${school} Manual Assistant** mode (Offline / Unpublished)! While open-ended questions require the published live server, I can guide you instantly on:`,
     '- **Access & Accounts:** `Teacher Sign Up`, `Student Login`, `Reset Password`',
-    '- **Academic Modules:** `Add Students`, `Attendance`, `Study Notes`, `CBT Tests`, `Assignments`, `Doubt Hub`',
-    '- **School & Study Help:** `School Profile & Logo`, `Formulas`, or quick math like `25 * 12` or `18% of 500`',
+    '- **Academic Modules:** `Add Students`, `Attendance`, `Marks`, `Study Notes`, `CBT Tests`, `Assignments`, `Doubt Hub`',
+    '- **Smart Features:** `Study Planner & Pomodoro`, `Class Promotion & Archives`, `Community`, `Gallery`, `Badges`',
+    '- **School & Math Help:** `School Profile & Logo`, `Formulas`, or quick math like `25 * 12` or `18% of 500`',
     'Try asking about any of these topics!',
   ].join('\n');
 }

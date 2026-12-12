@@ -7,6 +7,11 @@ import {
   SmartChatContext,
   SmartChatHistoryTurn,
 } from '../../src/utils/smartChatbotEngine.ts';
+import {
+  generateAIChatbotReply,
+  GeminiAssistantError,
+  hasConfiguredGeminiKey,
+} from '../geminiClient';
 
 export const chatbotRouter = Router();
 
@@ -190,6 +195,16 @@ function upsertChatSession(params: {
   return session;
 }
 
+// Detect whether the live backend is published and AI mode is active
+chatbotRouter.get('/status', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({
+    ok: true,
+    published: true,
+    mode: hasConfiguredGeminiKey() ? 'ai' : 'manual',
+  });
+});
+
 // Silently track when a user opens the assistant
 chatbotRouter.post('/open', async (req: Request, res: Response) => {
   try {
@@ -267,7 +282,7 @@ chatbotRouter.post('/contact', async (req: Request, res: Response) => {
   }
 });
 
-// Handle multi-turn assistant messages via built-in zero-API smart engine
+// Handle multi-turn assistant messages via AI when published/configured, or Manual Mode when unpublished/offline
 chatbotRouter.post('/message', async (req: Request, res: Response) => {
   try {
     const {
@@ -278,6 +293,7 @@ chatbotRouter.post('/message', async (req: Request, res: Response) => {
       visitorEmail,
       visitorPhone,
       visitorStatus,
+      forceManual,
     } = req.body || {};
     const cleanMessage = typeof message === 'string' ? message.trim() : '';
 
@@ -321,15 +337,53 @@ chatbotRouter.post('/message', async (req: Request, res: Response) => {
           }))
       : [];
 
-    const replyText = generateSmartChatbotReply({
-      message: cleanMessage,
-      history: normalizedHistory,
-      context: {
-        ...ctx,
-        name: ctx.name || (typeof visitorName === 'string' ? visitorName.trim() : undefined),
-        visitorStatus: typeof visitorStatus === 'string' ? visitorStatus.trim() : undefined,
-      },
-    });
+    const enrichedContext: SmartChatContext = {
+      ...ctx,
+      name: ctx.name || (typeof visitorName === 'string' ? visitorName.trim() : undefined),
+      visitorStatus: typeof visitorStatus === 'string' ? visitorStatus.trim() : undefined,
+    };
+
+    let replyText = '';
+    let mode: 'ai' | 'manual' = 'manual';
+
+    const canUseAI = !forceManual && hasConfiguredGeminiKey();
+    if (canUseAI) {
+      try {
+        replyText = await generateAIChatbotReply({
+          message: cleanMessage,
+          history: normalizedHistory,
+          context: enrichedContext,
+        });
+        mode = 'ai';
+      } catch (aiErr: any) {
+        if (aiErr instanceof GeminiAssistantError && aiErr.isOfflineNetwork) {
+          // Server is offline / cannot reach AI endpoint -> seamlessly switch to Manual Mode
+          replyText = generateSmartChatbotReply({
+            message: cleanMessage,
+            history: normalizedHistory,
+            context: enrichedContext,
+          });
+          mode = 'manual';
+        } else {
+          // Propagate explicit API errors (400/403/429/404) so client knows instead of silently masking
+          const status = aiErr instanceof GeminiAssistantError ? aiErr.status : 502;
+          saveDB();
+          res.status(status).json({
+            error: aiErr?.message || 'AI Assistant could not respond right now.',
+            canFallbackManual: true,
+          });
+          return;
+        }
+      }
+    } else {
+      // App is unpublished / no API key configured / manual requested -> Manual built-in engine
+      replyText = generateSmartChatbotReply({
+        message: cleanMessage,
+        history: normalizedHistory,
+        context: enrichedContext,
+      });
+      mode = 'manual';
+    }
 
     const replyTimestamp = new Date().toISOString();
     session.messages.push({
@@ -344,6 +398,7 @@ chatbotRouter.post('/message', async (req: Request, res: Response) => {
     res.json({
       reply: replyText,
       timestamp: replyTimestamp,
+      mode,
     });
   } catch (err: any) {
     console.error('Chatbot message error:', err);

@@ -6,7 +6,29 @@ import {
   requireAcademyFeature,
   AuthenticatedRequest,
 } from '../auth';
-import { AssignmentSubmission, TestResult, LeaveRequest, CommunityPost, CommunityReply, GalleryPhoto } from '../../src/types';
+import {
+  AssignmentSubmission,
+  TestResult,
+  LeaveRequest,
+  CommunityPost,
+  CommunityReply,
+  GalleryPhoto,
+  StudentBadgeAward,
+  StudyExamTarget,
+  StudyChecklistTask,
+  StudyFocusSession,
+} from '../../src/types';
+import {
+  buildClassmatesDirectory,
+  buildStudentLeaderboardEntries,
+  isSameClassName,
+  rankClassEntries,
+} from '../../src/utils/gamificationEngine';
+import {
+  buildStudyPlannerPayload,
+  generateSmartDailyStudyPlan,
+  getLocalDateKey,
+} from '../../src/utils/studyPlannerEngine';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
 export const studentRouter = Router();
@@ -841,8 +863,9 @@ studentRouter.get('/profile', (req: AuthenticatedRequest, res: Response) => {
   const branding = getStudentSchoolBranding(student);
   const teacher = branding.teacher;
 
+  const { student_updated_password: _hiddenPwd, ...safeStudent } = student;
   const enrichedStudent = {
-    ...student,
+    ...safeStudent,
     phone: student.phone || user?.phone || '',
     profile_photo: student.profile_photo || user?.profile_photo || '',
     academy_name: branding.academyName,
@@ -892,8 +915,9 @@ studentRouter.put('/profile', (req: AuthenticatedRequest, res: Response) => {
   }
 
   const branding = getStudentSchoolBranding(student);
+  const { student_updated_password: _hiddenPwd, ...safeStudent } = student;
   const enrichedStudent = {
-    ...student,
+    ...safeStudent,
     academy_name: branding.academyName,
     academy_code: branding.academyCode,
     academy_logo: branding.academyLogo,
@@ -1808,6 +1832,415 @@ studentRouter.post('/gallery/:photoId/like', (req: AuthenticatedRequest, res: Re
   saveDB();
   res.json({ liked_by: photo.liked_by, count: photo.liked_by.length, liked });
 });
+
+// 15. Student Streaks, Own-Class Badges/History & School-Wide Leaderboard (Strictly Read-Only for Students)
+studentRouter.get('/leaderboard', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+
+  const schoolStudents = db.students.filter(
+    (s) => s.is_active !== false && academyTeachers.has(s.teacher_id)
+  );
+  const schoolStudentIds = new Set(schoolStudents.map((s) => s.id));
+  const attendance = db.attendance.filter((a) => schoolStudentIds.has(a.student_id));
+  const assignments = db.assignments.filter((a) => academyTeachers.has(a.teacher_id));
+  const submissions = db.assignment_submissions.filter((s) => schoolStudentIds.has(s.student_id));
+  const tests = db.tests.filter((t) => academyTeachers.has(t.teacher_id));
+  const testResults = db.test_results.filter((r) => schoolStudentIds.has(r.student_id));
+  const marks = db.marks.filter((m) => schoolStudentIds.has(m.student_id));
+  const badgeAwards: StudentBadgeAward[] = Array.isArray(db.badge_awards)
+    ? db.badge_awards.filter((b) => b.academy_id === meta.academyId)
+    : [];
+
+  const schoolLeaderboard = buildStudentLeaderboardEntries({
+    academyId: meta.academyId,
+    students: schoolStudents,
+    attendance,
+    assignments,
+    submissions,
+    tests,
+    testResults,
+    marks,
+    badgeAwards,
+  });
+
+  // Strict own-class isolation for the Class-Wise section
+  const classLeaderboard = rankClassEntries(schoolLeaderboard, meta.detectedClass);
+  const classBadgeHolders = badgeAwards
+    .filter((b) => b.is_current && isSameClassName(b.class_name, meta.detectedClass))
+    .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+  const classBadgeHistory = badgeAwards
+    .filter((b) => !b.is_current && isSameClassName(b.class_name, meta.detectedClass))
+    .sort(
+      (a, b) =>
+        new Date(b.replaced_at || b.awarded_at).getTime() -
+        new Date(a.replaced_at || a.awarded_at).getTime()
+    );
+
+  // School-wide leaderboard & Hall of Fame visible to all students in the school
+  const schoolBadgeHolders = badgeAwards
+    .filter((b) => b.is_current)
+    .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+  res.json({
+    academy_id: meta.academyId,
+    academy_name: meta.academyName,
+    detected_class: meta.detectedClass,
+    current_student_id: student.id,
+    can_manage_badges: false,
+    class_leaderboard: classLeaderboard,
+    class_badge_holders: classBadgeHolders,
+    class_badge_history: classBadgeHistory,
+    school_leaderboard: schoolLeaderboard,
+    school_badge_holders: schoolBadgeHolders,
+  });
+});
+
+// 16. Own-Class All Members Directory (Strictly Same Class Only: Name, Photo & Badges if Any)
+studentRouter.get('/classmates', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+  const schoolStudents = db.students.filter(
+    (s) => s.is_active !== false && academyTeachers.has(s.teacher_id)
+  );
+  const badgeAwards: StudentBadgeAward[] = Array.isArray(db.badge_awards)
+    ? db.badge_awards.filter((b) => b.academy_id === meta.academyId)
+    : [];
+
+  const classmates = buildClassmatesDirectory({
+    academyId: meta.academyId,
+    students: schoolStudents,
+    detectedClass: meta.detectedClass,
+    badgeAwards,
+  });
+
+  res.json({
+    academy_id: meta.academyId,
+    academy_name: meta.academyName,
+    detected_class: meta.detectedClass,
+    current_student_id: student.id,
+    classmates,
+  });
+});
+
+// 17. Personal Study Planner & Pomodoro Focus Timer (Student Private Productivity Suite)
+studentRouter.get('/study-planner', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const payload = buildStudyPlannerPayload({
+    studentId: student.id,
+    exams: Array.isArray(db.study_exams) ? db.study_exams : [],
+    tasks: Array.isArray(db.study_tasks) ? db.study_tasks : [],
+    sessions: Array.isArray(db.study_sessions) ? db.study_sessions : [],
+  });
+
+  res.json(payload);
+});
+
+studentRouter.post('/study-planner/exams', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const examName = typeof body.exam_name === 'string' ? body.exam_name.trim() : '';
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  const examDate = typeof body.exam_date === 'string' ? body.exam_date.trim() : '';
+
+  if (!examName || !subject || !examDate) {
+    res.status(400).json({ error: 'Exam name, subject, and target exam date are required.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  if (!Array.isArray(db.study_exams)) db.study_exams = [];
+
+  const created: StudyExamTarget = {
+    id: `exm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    student_id: student.id,
+    academy_id: meta.academyId,
+    exam_name: examName,
+    subject,
+    exam_date: examDate,
+    daily_goal_minutes: Math.max(25, Math.min(480, Number(body.daily_goal_minutes) || 100)),
+    notes: typeof body.notes === 'string' ? body.notes.trim() : undefined,
+    created_at: new Date().toISOString(),
+  };
+
+  db.study_exams.push(created);
+  saveDB();
+  res.status(201).json(created);
+});
+
+studentRouter.delete('/study-planner/exams/:examId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+  const idx = (db.study_exams || []).findIndex(
+    (e) => e.id === req.params.examId && e.student_id === student.id
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Exam target not found.' });
+    return;
+  }
+  db.study_exams.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
+studentRouter.post('/study-planner/tasks', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'General';
+  if (!title) {
+    res.status(400).json({ error: 'Study task title is required.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  if (!Array.isArray(db.study_tasks)) db.study_tasks = [];
+
+  const created: StudyChecklistTask = {
+    id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    student_id: student.id,
+    academy_id: meta.academyId,
+    exam_id: typeof body.exam_id === 'string' && body.exam_id.trim() ? body.exam_id.trim() : undefined,
+    title,
+    subject,
+    chapter: typeof body.chapter === 'string' && body.chapter.trim() ? body.chapter.trim() : undefined,
+    planned_date: typeof body.planned_date === 'string' && body.planned_date.trim()
+      ? body.planned_date.trim()
+      : getLocalDateKey(),
+    priority: body.priority === 'high' ? 'high' : 'normal',
+    target_pomodoros: Math.max(1, Math.min(10, Number(body.target_pomodoros) || 2)),
+    completed_pomodoros: 0,
+    completed: false,
+    created_at: new Date().toISOString(),
+  };
+
+  db.study_tasks.unshift(created);
+  saveDB();
+  res.status(201).json(created);
+});
+
+studentRouter.post('/study-planner/tasks/auto-plan', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const meta = getStudentSchoolMeta(student);
+  const academyTeachers = getStudentAcademyTeacherIds(student.teacher_id);
+  const testResults = db.test_results.filter((r) => r.student_id === student.id);
+  const upcomingTests = db.tests.filter(
+    (t) =>
+      academyTeachers.has(t.teacher_id) &&
+      isClassMatch(t.class_name, student.class_name) &&
+      t.is_published &&
+      !testResults.some((r) => r.test_id === t.id)
+  );
+  const recentMarks = db.marks.filter((m) => m.student_id === student.id);
+
+  if (!Array.isArray(db.study_tasks)) db.study_tasks = [];
+  const generated = generateSmartDailyStudyPlan({
+    studentId: student.id,
+    academyId: meta.academyId,
+    exams: Array.isArray(db.study_exams) ? db.study_exams : [],
+    existingTasks: db.study_tasks,
+    upcomingTests,
+    recentMarks,
+  });
+
+  const nowIso = new Date().toISOString();
+  const createdTasks: StudyChecklistTask[] = generated.map((item, idx) => ({
+    ...item,
+    id: `tsk-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+    created_at: nowIso,
+  }));
+
+  db.study_tasks.unshift(...createdTasks);
+  saveDB();
+  res.status(201).json({
+    created: createdTasks,
+    count: createdTasks.length,
+  });
+});
+
+studentRouter.patch('/study-planner/tasks/:taskId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const task = (db.study_tasks || []).find(
+    (t) => t.id === req.params.taskId && t.student_id === student.id
+  );
+  if (!task) {
+    res.status(404).json({ error: 'Study task not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  if (typeof body.completed === 'boolean') {
+    task.completed = body.completed;
+    task.completed_at = body.completed ? new Date().toISOString() : undefined;
+  }
+  if (typeof body.title === 'string' && body.title.trim()) task.title = body.title.trim();
+  if (typeof body.subject === 'string' && body.subject.trim()) task.subject = body.subject.trim();
+  if (body.priority === 'high' || body.priority === 'normal') task.priority = body.priority;
+  if (typeof body.completed_pomodoros === 'number') {
+    task.completed_pomodoros = Math.max(0, body.completed_pomodoros);
+  }
+
+  saveDB();
+  res.json(task);
+});
+
+studentRouter.delete('/study-planner/tasks/:taskId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+  const idx = (db.study_tasks || []).findIndex(
+    (t) => t.id === req.params.taskId && t.student_id === student.id
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Study task not found.' });
+    return;
+  }
+  db.study_tasks.splice(idx, 1);
+  saveDB();
+  res.json({ success: true });
+});
+
+studentRouter.post('/study-planner/sessions', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const mode: StudyFocusSession['mode'] =
+    body.mode === 'short_break' || body.mode === 'long_break' ? body.mode : 'focus';
+  const durationMinutes = Math.max(1, Math.min(180, Number(body.duration_minutes) || 25));
+  const meta = getStudentSchoolMeta(student);
+
+  if (!Array.isArray(db.study_sessions)) db.study_sessions = [];
+  const nowIso = new Date().toISOString();
+
+  const session: StudyFocusSession = {
+    id: `fcs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    student_id: student.id,
+    academy_id: meta.academyId,
+    task_id: typeof body.task_id === 'string' && body.task_id.trim() ? body.task_id.trim() : undefined,
+    task_title: typeof body.task_title === 'string' && body.task_title.trim() ? body.task_title.trim() : undefined,
+    subject: typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'General Study',
+    mode,
+    duration_minutes: durationMinutes,
+    date: typeof body.date === 'string' && body.date.trim() ? body.date.trim() : getLocalDateKey(),
+    completed_at: nowIso,
+  };
+
+  db.study_sessions.unshift(session);
+
+  if (mode === 'focus' && session.task_id && Array.isArray(db.study_tasks)) {
+    const linkedTask = db.study_tasks.find(
+      (t) => t.id === session.task_id && t.student_id === student.id
+    );
+    if (linkedTask) {
+      linkedTask.completed_pomodoros = (linkedTask.completed_pomodoros || 0) + 1;
+    }
+  }
+
+  saveDB();
+  const planner = buildStudyPlannerPayload({
+    studentId: student.id,
+    exams: Array.isArray(db.study_exams) ? db.study_exams : [],
+    tasks: Array.isArray(db.study_tasks) ? db.study_tasks : [],
+    sessions: db.study_sessions,
+  });
+
+  res.status(201).json({ session, stats: planner.stats });
+});
+
+// 18. Student Own Archived Academic Years (Promoted Previous Marks & Attendance)
+studentRouter.get('/archives', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const student = getStudentRecord(req);
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found.' });
+    return;
+  }
+
+  const archives = Array.isArray(db.academic_archives) ? db.academic_archives : [];
+  const myArchives: any[] = [];
+
+  for (const batch of archives) {
+    const snap = (batch.student_snapshots || []).find(
+      (s) => s.student_doc_id === student.id || s.student_id === student.student_id
+    );
+    if (snap) {
+      myArchives.push({
+        archive_batch_id: batch.id,
+        academy_name: batch.academy_name,
+        closing_academic_year: batch.closing_academic_year,
+        next_academic_year: batch.next_academic_year,
+        promoted_at: batch.promoted_at,
+        promoted_by_name: batch.promoted_by_name,
+        snapshot: snap,
+      });
+    }
+  }
+
+  myArchives.sort(
+    (a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime()
+  );
+
+  res.json({ archives: myArchives });
+});
+
+
 
 
 

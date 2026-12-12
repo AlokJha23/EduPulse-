@@ -13,15 +13,25 @@ import {
   Building2,
   ArrowRightLeft,
   ShieldCheck,
+  Sun,
+  Moon,
+  Compass,
+  MessageSquarePlus,
+  HelpCircle,
 } from 'lucide-react';
 import { CompactNetworkBadge } from './NetworkStatusIndicator';
 import { isSuperAdminUser } from '../../utils/rbac';
+import { usePreferences } from '../../context/PreferencesContext';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   onOpenNotifications?: () => void;
   onOpenSearch: () => void;
   onOpenSchoolProfile?: () => void;
   onOpenAdminConsole?: () => void;
+  onOpenFeedback?: () => void;
+  onOpenLegalHelp?: (tab?: 'privacy' | 'terms' | 'help') => void;
+  onReplayTour?: () => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   activeView?: string;
@@ -32,11 +42,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenSearch,
   onOpenSchoolProfile,
   onOpenAdminConsole,
+  onOpenFeedback,
+  onOpenLegalHelp,
+  onReplayTour,
   isSidebarOpen,
   onToggleSidebar,
   activeView,
 }) => {
   const { user, teacher, student, role, logout, unreadNotifsCount, refreshAuth } = useAuth();
+  const { isDark, toggleTheme, language, toggleLanguage, t } = usePreferences();
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
 
@@ -126,9 +140,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={onOpenSearch}
           className="w-full flex items-center justify-between px-3.5 py-1.5 rounded-xl border border-white/70 bg-white/50 backdrop-blur-md text-slate-500 text-xs hover:bg-white/75 hover:border-indigo-300/60 transition-all shadow-2xs cursor-pointer"
         >
-          <span className="flex items-center gap-2">
-            <Search className="w-3.5 h-3.5 text-slate-500" />
-            <span>Search notes, students, assignments, tests...</span>
+          <span className="flex items-center gap-2 truncate">
+            <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">{t('nav.searchPlaceholder')}</span>
           </span>
           <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white/75 border border-white/80 rounded text-slate-600 shadow-2xs">
             ⌘K
@@ -136,8 +150,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
       </div>
 
-      {/* Right: Notification Center & Profile */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      {/* Right: Preferences, PWA Install, Notification Center & Profile */}
+      <div className="flex items-center gap-1.5 sm:gap-2">
         {/* Exclusive Admin Console Trigger (Visible ONLY to super admin email) */}
         {isSuperAdmin && onOpenAdminConsole && (
           <button
@@ -183,6 +197,33 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Subtle Online/Offline Status Indicator */}
         <CompactNetworkBadge />
+
+        {/* One-Click Install App Button */}
+        <PWAInstallButton variant="compact" />
+
+        {/* Multi-Language Toggle (EN / हिं) */}
+        <button
+          id="navbar-language-toggle-btn"
+          type="button"
+          onClick={toggleLanguage}
+          title={language === 'hi' ? 'Switch to English' : 'हिन्दी में बदलें'}
+          aria-label="Toggle language between English and Hindi"
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-slate-200/80 bg-white/60 hover:bg-white text-slate-800 text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+        >
+          <span>{language === 'hi' ? 'हिं' : 'EN'}</span>
+        </button>
+
+        {/* Dark / Light Mode Switcher */}
+        <button
+          id="navbar-theme-toggle-btn"
+          type="button"
+          onClick={toggleTheme}
+          title={isDark ? t('nav.lightMode') : t('nav.darkMode')}
+          aria-label={isDark ? t('nav.lightMode') : t('nav.darkMode')}
+          className="p-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-white/60 active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+        </button>
 
         {/* Mobile search icon */}
         <button
@@ -282,9 +323,52 @@ export const Navbar: React.FC<NavbarProps> = ({
                       className="w-full px-3 py-2 text-left hover:bg-emerald-50 text-emerald-700 font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                     >
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Admin Control Center</span>
+                      <span>{t('menu.admin')}</span>
                     </button>
                   )}
+                  {onReplayTour && (
+                    <button
+                      id="navbar-dropdown-tour-btn"
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onReplayTour();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-indigo-50 text-slate-700 font-medium flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Compass className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>{t('nav.quickTour')}</span>
+                    </button>
+                  )}
+                  {onOpenFeedback && (
+                    <button
+                      id="navbar-dropdown-feedback-btn"
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenFeedback();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 text-slate-700 font-medium flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <MessageSquarePlus className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{t('nav.sendFeedback')}</span>
+                    </button>
+                  )}
+                  {onOpenLegalHelp && (
+                    <button
+                      id="navbar-dropdown-help-btn"
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenLegalHelp('help');
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-amber-50 text-slate-700 font-medium flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5 text-amber-600" />
+                      <span>{t('nav.privacyTermsHelp')}</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-slate-200/60" />
                   <button
                     id="navbar-logout-btn"
                     type="button"
@@ -295,7 +379,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="w-full px-3 py-2 text-left hover:bg-red-50 text-red-600 font-medium flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
+                    <span>{t('nav.signOut')}</span>
                   </button>
                 </div>
               </div>

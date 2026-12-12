@@ -115,6 +115,7 @@ export function injectRouteSeoIntoHtml(
     <meta property="og:description" content="${escapeHtmlAttr(route.ogDescription)}" />
     <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />
     <meta property="og:image" content="${escapeHtmlAttr(absoluteImageUrl)}" />
+    <meta property="og:image:url" content="${escapeHtmlAttr(absoluteImageUrl)}" />
     <meta property="og:image:secure_url" content="${escapeHtmlAttr(absoluteImageUrl)}" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />

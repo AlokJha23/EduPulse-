@@ -11,6 +11,10 @@ import {
 } from '../auth';
 import { normalizeFeatureKeys, SCHOOL_FEATURES_CATALOG } from '../../src/utils/featureFlags';
 import { computePlatformHealthRadar } from '../../src/utils/healthRadarEngine';
+import {
+  buildPromotionPreviewData,
+  executeAcademicPromotion,
+} from '../../src/utils/promotionEngine';
 import { GalleryPhoto } from '../../src/types';
 
 const TEMP_PASS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -182,7 +186,20 @@ superAdminRouter.get('/overview', (_req: AuthenticatedRequest, res: Response) =>
     });
   });
 
+  (Array.isArray(db.password_updates) ? db.password_updates : []).slice(0, 12).forEach((pu) => {
+    activity.push({
+      id: `act-pwupd-${pu.id}`,
+      type: 'student',
+      title: `Password Updated: ${pu.student_name} (${pu.class_name} - Sec ${pu.section})`,
+      subtitle: `${pu.academy_name || 'School'} • ID: ${pu.student_id} • Updated Password: ${pu.updated_password}`,
+      timestamp: pu.updated_at,
+    });
+  });
+
   activity.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+  const passwordUpdatesList = Array.isArray(db.password_updates) ? db.password_updates : [];
+  const unreadPasswordUpdatesCount = passwordUpdatesList.filter((p) => !p.seen_by_admin).length;
 
   res.json({
     stats: {
@@ -207,6 +224,8 @@ superAdminRouter.get('/overview', (_req: AuthenticatedRequest, res: Response) =>
       chatbot_unreviewed: unreviewedSessions,
       chatbot_messages: totalChatMessages,
       chatbot_leads: Array.isArray(db.chat_contacts) ? db.chat_contacts.length : 0,
+      password_updates_count: passwordUpdatesList.length,
+      unread_password_updates_count: unreadPasswordUpdatesCount,
     },
     recent_activity: activity.slice(0, 25),
   });
@@ -694,6 +713,10 @@ superAdminRouter.post('/users/:userId/reset-password', async (req: Authenticated
   userRec.password_hash = hashPassword(tempPassword);
   userRec.must_change_password = true;
   userRec.updated_at = now;
+  if (studentRec) {
+    studentRec.student_updated_password = undefined;
+    studentRec.password_updated_at = undefined;
+  }
 
   const role: 'TEACHER' | 'STUDENT' = teacherRec
     ? 'TEACHER'
@@ -1184,6 +1207,14 @@ superAdminRouter.post('/vault/restore', (req: AuthenticatedRequest, res: Respons
   mergeArray(currentDb.admit_card_configs, normalizedIncoming.admit_card_configs);
   mergeArray(currentDb.community_posts, normalizedIncoming.community_posts);
   mergeArray(currentDb.gallery_photos, normalizedIncoming.gallery_photos);
+  mergeArray(currentDb.badge_awards, normalizedIncoming.badge_awards);
+  mergeArray(currentDb.study_exams, normalizedIncoming.study_exams);
+  mergeArray(currentDb.study_tasks, normalizedIncoming.study_tasks);
+  mergeArray(currentDb.study_sessions, normalizedIncoming.study_sessions);
+  mergeArray(currentDb.academic_archives, normalizedIncoming.academic_archives);
+  mergeArray(currentDb.login_activities, normalizedIncoming.login_activities);
+  mergeArray(currentDb.feedback_reports, normalizedIncoming.feedback_reports);
+  mergeArray(currentDb.password_updates, normalizedIncoming.password_updates);
 
   currentDb.academy_features = {
     ...(currentDb.academy_features || {}),
@@ -1523,6 +1554,311 @@ superAdminRouter.delete('/gallery/:photoId', (req: AuthenticatedRequest, res: Re
   saveDB();
   res.json({ success: true });
 });
+
+// 16. Super Admin Cross-School Academic Year Promotion & Archives
+superAdminRouter.get('/promotion/archives', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const academyFilter = typeof req.query.academy_id === 'string' ? req.query.academy_id.trim() : '';
+  let archives = Array.isArray(db.academic_archives) ? [...db.academic_archives] : [];
+  if (academyFilter && academyFilter !== 'all') {
+    archives = archives.filter((a) => a.academy_id === academyFilter);
+  }
+  archives.sort((a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime());
+  res.json({ archives });
+});
+
+superAdminRouter.get('/schools/:academyId/promotion/preview', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const group = schoolMap.get(req.params.academyId);
+  if (!group) {
+    res.status(404).json({ error: 'School not found.' });
+    return;
+  }
+
+  const schoolStudents = db.students.filter((s) => group.teacher_ids.has(s.teacher_id));
+  const studentIds = new Set(schoolStudents.map((s) => s.id));
+  const schoolClasses = db.classes.filter((c) => group.teacher_ids.has(c.teacher_id));
+  const schoolMarks = db.marks.filter((m) => studentIds.has(m.student_id));
+  const schoolAttendance = db.attendance.filter((a) => studentIds.has(a.student_id));
+  const schoolTestResults = db.test_results.filter((r) => studentIds.has(r.student_id));
+  const schoolArchives = (db.academic_archives || []).filter(
+    (a) => a.academy_id === group.academy_id
+  );
+
+  const preview = buildPromotionPreviewData({
+    students: schoolStudents,
+    classes: schoolClasses,
+    marks: schoolMarks,
+    attendance: schoolAttendance,
+    testResults: schoolTestResults,
+    archives: schoolArchives,
+  });
+
+  res.json({
+    academy_id: group.academy_id,
+    academy_name: group.academy_name,
+    can_promote: true,
+    ...preview,
+  });
+});
+
+superAdminRouter.post('/schools/:academyId/promotion/execute', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const group = schoolMap.get(req.params.academyId);
+  if (!group) {
+    res.status(404).json({ error: 'School not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  const fromClass = typeof body.from_class === 'string' ? body.from_class.trim() : '';
+  const toClass = typeof body.to_class === 'string' ? body.to_class.trim() : '';
+  const closingAcademicYear =
+    typeof body.closing_academic_year === 'string' && body.closing_academic_year.trim()
+      ? body.closing_academic_year.trim()
+      : '2025-2026';
+  const nextAcademicYear =
+    typeof body.next_academic_year === 'string' && body.next_academic_year.trim()
+      ? body.next_academic_year.trim()
+      : '2026-2027';
+
+  if (!fromClass) {
+    res.status(400).json({ error: 'Please select a class (or All Eligible Classes) to promote.' });
+    return;
+  }
+
+  const adminUser = db.users.find((u) => u.id === req.user?.userId);
+  if (!Array.isArray(db.academic_archives)) db.academic_archives = [];
+  if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+
+  try {
+    const result = executeAcademicPromotion({
+      academyId: group.academy_id,
+      academyName: group.academy_name,
+      promotedById: req.user?.userId || 'super-admin',
+      promotedByName: adminUser?.name || 'Platform Admin',
+      fromClass,
+      toClass: toClass || undefined,
+      closingAcademicYear,
+      nextAcademicYear,
+      archiveAndResetActive: body.archive_and_reset_active !== false,
+      deactivateGraduated: body.deactivate_graduated !== false,
+      decisions: Array.isArray(body.decisions) ? body.decisions : undefined,
+      students: db.students,
+      classes: db.classes,
+      marks: db.marks,
+      attendance: db.attendance,
+      testResults: db.test_results,
+      badgeAwards: db.badge_awards,
+      teacherIds: group.teacher_ids,
+      defaultTeacherId: group.teachers[0]?.id || group.academy_id,
+    });
+
+    db.marks = result.remainingMarks;
+    db.attendance = result.remainingAttendance;
+    db.test_results = result.remainingTestResults;
+    db.academic_archives.unshift(result.batch);
+
+    const nowIso = new Date().toISOString();
+    for (const item of result.promotedStudentUserIds) {
+      db.notifications.unshift({
+        id: `notif-promo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: item.user_id,
+        title:
+          item.decision === 'promote'
+            ? `Promoted to ${item.new_class} (${nextAcademicYear})`
+            : item.decision === 'graduate'
+            ? `Graduated (${closingAcademicYear} Records Archived)`
+            : `Academic Year Closed (${closingAcademicYear})`,
+        message: `Your ${closingAcademicYear} marks and attendance are safely stored in your Archive Records.`,
+        type: 'announcement',
+        reference_id: result.batch.id,
+        is_read: false,
+        created_at: nowIso,
+      });
+    }
+
+    saveDB();
+    res.status(201).json({
+      success: true,
+      batch: result.batch,
+      message: `Promoted ${result.batch.promoted_count} student(s) in ${group.academy_name}. Previous marks & attendance safely archived.`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Unable to execute promotion batch.' });
+  }
+});
+
+// 17. Super Admin Global Security & Login Device Activity Oversight
+superAdminRouter.get('/security-activity', (_req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const schoolMap = buildSchoolMap();
+  const activities = [...(db.login_activities || [])].sort(
+    (a, b) => new Date(b.logged_in_at).getTime() - new Date(a.logged_in_at).getTime()
+  );
+
+  const userSummaries = db.users.map((u) => {
+    const teacherRec = db.teachers.find((t) => t.user_id === u.id);
+    const studentRec = db.students.find((s) => s.user_id === u.id);
+    const userLogs = activities.filter((a) => a.user_id === u.id);
+    const latest = userLogs[0];
+
+    let academyName = teacherRec?.academy_name || teacherRec?.institution || studentRec?.academy_name || '';
+    if (studentRec) {
+      for (const g of schoolMap.values()) {
+        if (g.teacher_ids.has(studentRec.teacher_id)) {
+          academyName = g.academy_name;
+          break;
+        }
+      }
+    }
+
+    return {
+      user_id: u.id,
+      name: teacherRec?.name || studentRec?.name || u.name,
+      email: u.email,
+      role: isSuperAdminEmail(u.email) ? 'ADMIN' : (u.role?.toUpperCase() === 'TEACHER' ? 'TEACHER' : 'STUDENT'),
+      login_id: teacherRec?.teacher_id || studentRec?.student_id || u.email,
+      academy_name: academyName || 'Academiq Platform',
+      is_active: u.is_active !== false && (studentRec ? studentRec.is_active !== false : true),
+      is_super_admin: isSuperAdminEmail(u.email),
+      session_version: u.session_version || 1,
+      last_login_at: u.last_login_at || latest?.logged_in_at || null,
+      last_device_label: latest?.device_label || 'No recorded login yet',
+      last_ip_address: latest?.ip_address || '—',
+      total_logins: userLogs.length,
+      active_sessions: userLogs.filter((l) => !l.revoked && l.session_version === (u.session_version || 1)).length,
+    };
+  });
+
+  userSummaries.sort((a, b) => {
+    const aTime = a.last_login_at ? new Date(a.last_login_at).getTime() : 0;
+    const bTime = b.last_login_at ? new Date(b.last_login_at).getTime() : 0;
+    return bTime - aTime;
+  });
+
+  res.json({
+    user_summaries: userSummaries,
+    history: activities.slice(0, 250),
+  });
+});
+
+superAdminRouter.post('/users/:userId/logout-all', (req: AuthenticatedRequest, res: Response) => {
+  const { userId } = req.params;
+  const db = getDB();
+  const userRec = db.users.find((u) => u.id === userId);
+  if (!userRec) {
+    res.status(404).json({ error: 'User account not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  userRec.session_version = (userRec.session_version || 1) + 1;
+  userRec.updated_at = now;
+
+  (db.login_activities || []).forEach((entry) => {
+    if (entry.user_id === userRec.id && !entry.revoked) {
+      entry.revoked = true;
+      entry.revoked_at = now;
+    }
+  });
+
+  saveDB();
+  res.json({
+    success: true,
+    user_id: userRec.id,
+    session_version: userRec.session_version,
+    message: `All active sessions for ${userRec.name} have been signed out.`,
+  });
+});
+
+// 18. Super Admin Feedback & Bug Reports Inbox
+superAdminRouter.get('/feedback', (_req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const feedback = [...(db.feedback_reports || [])].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+  res.json({
+    feedback,
+    counts: {
+      total: feedback.length,
+      open: feedback.filter((f) => f.status === 'open').length,
+      reviewed: feedback.filter((f) => f.status === 'reviewed').length,
+      resolved: feedback.filter((f) => f.status === 'resolved').length,
+    },
+  });
+});
+
+superAdminRouter.patch('/feedback/:id', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { status, admin_note } = req.body || {};
+  const db = getDB();
+  const item = (db.feedback_reports || []).find((f) => f.id === id);
+  if (!item) {
+    res.status(404).json({ error: 'Feedback entry not found.' });
+    return;
+  }
+
+  if (status === 'open' || status === 'reviewed' || status === 'resolved') {
+    item.status = status;
+  }
+  if (admin_note !== undefined) {
+    item.admin_note = String(admin_note).trim().slice(0, 600);
+  }
+  item.updated_at = new Date().toISOString();
+
+  saveDB();
+  res.json({ success: true, feedback: item });
+});
+
+// 19. Super Admin All-Schools Student Password Updates Log & Notifications
+superAdminRouter.get('/password-updates', (_req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const updates = [...(db.password_updates || [])].sort(
+    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+  );
+  const unreadCount = updates.filter((u) => !u.seen_by_admin).length;
+  res.json({
+    updates,
+    unread_count: unreadCount,
+  });
+});
+
+superAdminRouter.post('/password-updates/mark-seen', (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.body || {};
+  const db = getDB();
+  if (!Array.isArray(db.password_updates)) {
+    db.password_updates = [];
+  }
+
+  db.password_updates.forEach((item) => {
+    if (!id || item.id === id) {
+      item.seen_by_admin = true;
+    }
+  });
+
+  // Also sync notification drawer read status for security notifications
+  (db.notifications || []).forEach((n) => {
+    if (
+      n.type === 'security' &&
+      (!id || n.reference_id === id) &&
+      (n.user_id === req.user?.userId || n.user_id === 'super-admin')
+    ) {
+      n.is_read = true;
+    }
+  });
+
+  saveDB();
+  res.json({
+    success: true,
+    unread_count: db.password_updates.filter((u) => !u.seen_by_admin).length,
+  });
+});
+
+
+
 
 
 

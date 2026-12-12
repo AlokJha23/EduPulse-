@@ -324,15 +324,222 @@
     backdrop-filter: blur(12px) saturate(140%);
     -webkit-backdrop-filter: blur(12px) saturate(140%);
   }
+
+  /* =========================================================================
+     DARK MODE — Velvet Night Study Glassmorphism Palette
+     ========================================================================= */
+  html.dark,
+  html.dark body {
+    color-scheme: dark;
+    color: #f3edf7;
+    background-color: #0f0a14;
+  }
+
+  html.dark ::placeholder {
+    color: #a99db5;
+  }
+
+  .dark .glass-ambient-canvas {
+    background:
+      radial-gradient(circle at 14% 14%, rgba(217, 120, 163, 0.16) 0%, transparent 45%),
+      radial-gradient(circle at 86% 18%, rgba(235, 186, 136, 0.11) 0%, transparent 42%),
+      radial-gradient(circle at 76% 84%, rgba(81, 169, 139, 0.14) 0%, transparent 46%),
+      radial-gradient(circle at 20% 85%, rgba(142, 56, 98, 0.18) 0%, transparent 44%),
+      linear-gradient(145deg, #0d0912 0%, #16101e 50%, #0d1716 100%);
+  }
+
+  .dark .glass-panel {
+    background: rgba(25, 19, 33, 0.76);
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow:
+      0 14px 36px -14px rgba(0, 0, 0, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .dark .glass-card {
+    background: rgba(29, 22, 38, 0.72);
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow:
+      0 10px 28px -12px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .dark .glass-card-hover:hover {
+    background: rgba(40, 30, 52, 0.86);
+    border-color: rgba(217, 120, 163, 0.42);
+    box-shadow:
+      0 16px 34px -12px rgba(0, 0, 0, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  .dark .glass-nav {
+    background: rgba(18, 13, 24, 0.84);
+    border-color: rgba(255, 255, 255, 0.09);
+    box-shadow:
+      0 10px 30px -14px rgba(0, 0, 0, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .dark .glass-modal {
+    background: rgba(24, 18, 32, 0.94);
+    border-color: rgba(255, 255, 255, 0.13);
+    color: #f3edf7;
+    box-shadow:
+      0 26px 64px -16px rgba(0, 0, 0, 0.78),
+      inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  }
+
+  .dark .glass-input {
+    background: rgba(34, 26, 44, 0.82);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #f3edf7;
+  }
+
+  .dark .academiq-glass-shell main :where(.bg-white.rounded-2xl, .bg-white.rounded-xl, .bg-white.rounded-3xl, .bg-white):not(.print-solid):not(.no-glass) {
+    background-color: rgba(29, 22, 38, 0.78);
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow:
+      0 12px 30px -12px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  }
+
+  .dark .academiq-glass-shell :where(.bg-white\/95, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/70, .bg-white\/60):not(.print-solid):not(.no-glass) {
+    background-color: rgba(32, 24, 42, 0.88);
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .dark .academiq-glass-shell :where(.bg-slate-50, .bg-slate-100, .bg-slate-50\/70, .bg-slate-50\/80):not(.print-solid):not(.no-glass) {
+    background-color: rgba(39, 30, 50, 0.72);
+    border-color: rgba(255, 255, 255, 0.09);
+  }
+
+  .dark .academiq-glass-shell :where(.bg-slate-200):not(.print-solid):not(.no-glass) {
+    background-color: rgba(54, 42, 68, 0.8);
+  }
+
+  .dark .academiq-glass-shell :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+    select,
+    textarea
+  ):not(.no-glass),
+  .dark .glass-modal :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+    select,
+    textarea
+  ):not(.no-glass) {
+    background-color: rgba(19, 14, 26, 0.88);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #f4eff8;
+  }
+
+  .dark select option {
+    background-color: #1c1526;
+    color: #f4eff8;
+  }
+
+  .dark .academiq-glass-shell :where(.fixed.inset-0 > .bg-white, [role="dialog"] .bg-white):not(.print-solid):not(.no-glass) {
+    background-color: rgba(24, 18, 32, 0.94);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 26px 64px -16px rgba(0, 0, 0, 0.78),
+      inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  }
+
+  /* High-contrast text & border readability in Dark Mode */
+  .dark .academiq-glass-shell :where(.text-slate-900, .text-slate-950):not(.print-solid),
+  .dark .glass-modal :where(.text-slate-900, .text-slate-950) {
+    color: #f6f1fa;
+  }
+
+  .dark .academiq-glass-shell :where(.text-slate-800):not(.print-solid),
+  .dark .glass-modal :where(.text-slate-800) {
+    color: #e6dde9;
+  }
+
+  .dark .academiq-glass-shell :where(.text-slate-700):not(.print-solid),
+  .dark .glass-modal :where(.text-slate-700) {
+    color: #d6cadc;
+  }
+
+  .dark .academiq-glass-shell :where(.text-slate-600):not(.print-solid),
+  .dark .glass-modal :where(.text-slate-600) {
+    color: #beb0c9;
+  }
+
+  .dark .academiq-glass-shell :where(.text-slate-500):not(.print-solid),
+  .dark .glass-modal :where(.text-slate-500) {
+    color: #a99ab5;
+  }
+
+  .dark .academiq-glass-shell :where(.border-slate-100, .border-slate-200, .border-slate-300, .border-white, .border-white\/80, .border-white\/60, .divide-slate-100, .divide-slate-200):not(.print-solid),
+  .dark .glass-modal :where(.border-slate-100, .border-slate-200, .border-slate-300, .divide-slate-100) {
+    border-color: rgba(255, 255, 255, 0.10);
+  }
+
+  /* Soft colored surfaces & pills in Dark Mode */
+  .dark .academiq-glass-shell :where(.bg-indigo-50, .bg-indigo-50\/60, .bg-indigo-50\/70, .bg-indigo-100),
+  .dark .glass-modal :where(.bg-indigo-50, .bg-indigo-100) {
+    background-color: rgba(142, 56, 98, 0.24);
+    border-color: rgba(217, 120, 163, 0.28);
+  }
+
+  .dark .academiq-glass-shell :where(.text-indigo-900, .text-indigo-800, .text-indigo-700),
+  .dark .glass-modal :where(.text-indigo-900, .text-indigo-800, .text-indigo-700) {
+    color: #f3b8d2;
+  }
+
+  .dark .academiq-glass-shell :where(.bg-emerald-50, .bg-emerald-50\/70, .bg-emerald-100),
+  .dark .glass-modal :where(.bg-emerald-50, .bg-emerald-100) {
+    background-color: rgba(32, 109, 85, 0.25);
+    border-color: rgba(81, 169, 139, 0.28);
+  }
+
+  .dark .academiq-glass-shell :where(.text-emerald-900, .text-emerald-800, .text-emerald-700),
+  .dark .glass-modal :where(.text-emerald-900, .text-emerald-800, .text-emerald-700) {
+    color: #9ae0c7;
+  }
+
+  .dark .academiq-glass-shell :where(.bg-amber-50, .bg-amber-50\/70, .bg-amber-100),
+  .dark .glass-modal :where(.bg-amber-50, .bg-amber-100) {
+    background-color: rgba(180, 118, 22, 0.22);
+    border-color: rgba(245, 185, 86, 0.28);
+  }
+
+  .dark .academiq-glass-shell :where(.text-amber-900, .text-amber-800, .text-amber-700),
+  .dark .glass-modal :where(.text-amber-900, .text-amber-800, .text-amber-700) {
+    color: #fcd58c;
+  }
+
+  .dark .academiq-glass-shell :where(.bg-rose-50, .bg-red-50, .bg-rose-100, .bg-red-100),
+  .dark .glass-modal :where(.bg-rose-50, .bg-red-50, .bg-rose-100, .bg-red-100) {
+    background-color: rgba(190, 48, 86, 0.24);
+    border-color: rgba(244, 114, 148, 0.30);
+  }
+
+  .dark .academiq-glass-shell :where(.text-rose-800, .text-rose-700, .text-red-800, .text-red-700),
+  .dark .glass-modal :where(.text-rose-800, .text-rose-700, .text-red-800, .text-red-700) {
+    color: #fda4b8;
+  }
+
+  .dark .glass-hero-teacher .text-white,
+  .dark .glass-hero-student .text-white,
+  .dark .glass-hero-admin .text-white,
+  .dark .glass-dark .text-white {
+    color: #ffffff;
+  }
 }
 
 /* Preserve crisp solid white cards and high-contrast ink for Admit Card / ID Card / Report printing */
 @media print {
+  html.dark,
+  html.dark body,
+  .dark .academiq-glass-shell,
   .academiq-glass-shell,
   .glass-ambient-canvas,
   .glass-panel,
   .glass-card,
   .glass-modal {
+    color: #111827 !important;
     background: #ffffff !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;

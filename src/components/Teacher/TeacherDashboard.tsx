@@ -21,8 +21,11 @@ import {
   ShieldCheck,
   MessagesSquare,
   Camera,
+  Trophy,
+  GraduationCap,
 } from 'lucide-react';
 import { isSuperAdminUser } from '../../utils/rbac';
+import { usePreferences } from '../../context/PreferencesContext';
 
 interface TeacherDashboardProps {
   onNavigate: (view: string, detailId?: string) => void;
@@ -30,6 +33,7 @@ interface TeacherDashboardProps {
 
 export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }) => {
   const { user, teacher } = useAuth();
+  const { t, language } = usePreferences();
   const isSuperAdmin = isSuperAdminUser(user, teacher, null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -118,7 +122,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               {teacher?.academy_name || teacher?.institution || 'School Administrative Center'}
             </h1>
             <p className="text-indigo-100/90 text-xs sm:text-sm mt-1.5 leading-relaxed">
-              Welcome {teacher?.name || 'Faculty'}. Manage student rosters, mark daily attendance, publish study notes, assignments, and CBT mock tests for your school.
+              {t('dash.welcomeBack')}, {teacher?.name || 'Faculty'}. {t('dash.teacherSummary')}
             </p>
           </div>
         </div>
@@ -127,11 +131,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         <div className="hidden lg:flex absolute right-8 top-1/2 -translate-y-1/2 bg-white/15 backdrop-blur-xl border border-white/25 rounded-2xl p-4 gap-6 text-center shadow-lg">
           <div>
             <span className="block text-2xl font-black text-white tabular-nums">{stats?.total_students || 0}</span>
-            <span className="text-[11px] text-indigo-100">Active Students</span>
+            <span className="text-[11px] text-indigo-100">{t('dash.totalStudents')}</span>
           </div>
           <div className="border-l border-white/20 pl-6">
             <span className="block text-2xl font-black text-emerald-300 tabular-nums">{stats?.average_class_performance || 88}%</span>
-            <span className="text-[11px] text-indigo-100">Class Average</span>
+            <span className="text-[11px] text-indigo-100">{t('dash.overallScore')}</span>
           </div>
         </div>
       </div>
@@ -174,8 +178,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* Compact Spaces Row: Class Community & Photo Gallery */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      {/* Compact Spaces Row: Class Community, Photo Gallery & Streaks/Badges */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         <button
           type="button"
           onClick={() => onNavigate('community')}
@@ -186,9 +190,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               <MessagesSquare className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-slate-900">Class Community</h2>
+              <h2 className="text-sm font-extrabold text-slate-900">{t('menu.community')}</h2>
               <p className="text-xs text-slate-600 truncate">
-                All classes peer chat, notes &amp; PDFs
+                {language === 'hi' ? 'सभी कक्षाओं की चैट, नोट्स और पीडीएफ' : 'All classes peer chat, notes & PDFs'}
               </p>
             </div>
           </div>
@@ -205,9 +209,28 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               <Camera className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-slate-900">School Photo Gallery</h2>
+              <h2 className="text-sm font-extrabold text-slate-900">{t('menu.gallery')}</h2>
               <p className="text-xs text-slate-600 truncate">
-                Class event albums · authorized teacher uploads
+                {language === 'hi' ? 'स्कूल और क्लास इवेंट एल्बम' : 'Class event albums · authorized teacher uploads'}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('leaderboard')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/12 text-amber-800 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900">{t('menu.leaderboard')}</h2>
+              <p className="text-xs text-slate-600 truncate">
+                {language === 'hi' ? 'क्लास टॉपर, बैज और स्कूल रैंकिंग' : 'Class toppers, awards & school rankings'}
               </p>
             </div>
           </div>
@@ -215,10 +238,40 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </button>
       </div>
 
+      {/* Academic Year Promotion & Archive Quick Launch */}
+      <button
+        id="teacher-dashboard-promotion-card"
+        type="button"
+        onClick={() => onNavigate('promotion')}
+        className="w-full glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left border border-indigo-200/80 cursor-pointer"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-indigo-700 text-white flex items-center justify-center shrink-0">
+            <GraduationCap className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-extrabold text-slate-900">
+              {language === 'hi'
+                ? 'वार्षिक कक्षा प्रमोशन और आर्काइव इंजन'
+                : 'Academic Year Promotion & Session Archive Engine'}
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {language === 'hi'
+                ? 'साल के अंत में 1-क्लिक में पूरी क्लास अगली कक्षा में प्रमोट करें और पुराने मार्क्स आर्काइव में सुरक्षित रखें।'
+                : '1-click year-end promotion (Class 9 → Class 10, Class 12 Alumni) with automatic safe archival of marks and attendance.'}
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800 shrink-0">
+          <span>{t('menu.promotion')}</span>
+          <ArrowRight className="w-4 h-4" />
+        </span>
+      </button>
+
       {/* Primary 8 Quick Action Buttons */}
       <div>
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-          Quick Actions
+          {t('dash.quickActions')}
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
           <button

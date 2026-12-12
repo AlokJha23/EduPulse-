@@ -24,6 +24,14 @@ import {
   AdmitCardConfig,
   CommunityPost,
   GalleryPhoto,
+  StudentBadgeAward,
+  StudyExamTarget,
+  StudyChecklistTask,
+  StudyFocusSession,
+  AcademicArchiveBatch,
+  LoginActivityEntry,
+  UserFeedbackItem,
+  StudentPasswordUpdateLog,
 } from '../src/types';
 import { SchoolFeatureKey } from '../src/utils/featureFlags';
 
@@ -86,6 +94,14 @@ interface DatabaseSchema {
   admit_card_configs: AdmitCardConfig[];
   community_posts: CommunityPost[];
   gallery_photos: GalleryPhoto[];
+  badge_awards: StudentBadgeAward[];
+  study_exams: StudyExamTarget[];
+  study_tasks: StudyChecklistTask[];
+  study_sessions: StudyFocusSession[];
+  academic_archives: AcademicArchiveBatch[];
+  login_activities: LoginActivityEntry[];
+  feedback_reports: UserFeedbackItem[];
+  password_updates: StudentPasswordUpdateLog[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -121,6 +137,14 @@ let db: DatabaseSchema = {
   admit_card_configs: [],
   community_posts: [],
   gallery_photos: [],
+  badge_awards: [],
+  study_exams: [],
+  study_tasks: [],
+  study_sessions: [],
+  academic_archives: [],
+  login_activities: [],
+  feedback_reports: [],
+  password_updates: [],
 };
 
 // Ensure data folder exists safely
@@ -181,6 +205,14 @@ function hydrateSchema(parsed: any): DatabaseSchema {
     admit_card_configs: Array.isArray(parsed?.admit_card_configs) ? parsed.admit_card_configs : [],
     community_posts: Array.isArray(parsed?.community_posts) ? parsed.community_posts : [],
     gallery_photos: Array.isArray(parsed?.gallery_photos) ? parsed.gallery_photos : [],
+    badge_awards: Array.isArray(parsed?.badge_awards) ? parsed.badge_awards : [],
+    study_exams: Array.isArray(parsed?.study_exams) ? parsed.study_exams : [],
+    study_tasks: Array.isArray(parsed?.study_tasks) ? parsed.study_tasks : [],
+    study_sessions: Array.isArray(parsed?.study_sessions) ? parsed.study_sessions : [],
+    academic_archives: Array.isArray(parsed?.academic_archives) ? parsed.academic_archives : [],
+    login_activities: Array.isArray(parsed?.login_activities) ? parsed.login_activities : [],
+    feedback_reports: Array.isArray(parsed?.feedback_reports) ? parsed.feedback_reports : [],
+    password_updates: Array.isArray(parsed?.password_updates) ? parsed.password_updates : [],
   };
 }
 

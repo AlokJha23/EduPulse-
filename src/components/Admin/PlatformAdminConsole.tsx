@@ -27,6 +27,8 @@ import {
   Send,
   Activity,
   Eye,
+  EyeOff,
+  Bell,
   UserCheck,
   Sparkles,
   Power,
@@ -42,6 +44,12 @@ import {
   Palette,
   MessagesSquare,
   Camera,
+  Laptop,
+  Smartphone,
+  Tablet,
+  LogOut,
+  MessageSquarePlus,
+  Star,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -53,14 +61,28 @@ import {
   normalizeFeatureKeys,
 } from '../../utils/featureFlags';
 import { PlatformHealthRadarReport, SchoolHealthRadarEntry } from '../../utils/healthRadarEngine';
+import { LoginActivityEntry, StudentPasswordUpdateLog, UserFeedbackItem } from '../../types';
 import { SchoolPreviewView } from './SchoolPreviewView';
 import { VaultTransferPanel } from './VaultTransferPanel';
 import { SchoolBrandingStudio } from './SchoolBrandingStudio';
 import { HealthRadarPanel } from './HealthRadarPanel';
 import { StudentCommunityHub } from '../Common/StudentCommunityHub';
 import { ClassGallery } from '../Common/ClassGallery';
+import { AcademicPromotionConsole } from '../Common/AcademicPromotionConsole';
 
-type AdminTab = 'overview' | 'health' | 'schools' | 'communities' | 'gallery' | 'vault' | 'chatbot' | 'users' | 'broadcast';
+type AdminTab =
+  | 'overview'
+  | 'health'
+  | 'schools'
+  | 'promotion'
+  | 'communities'
+  | 'gallery'
+  | 'vault'
+  | 'security'
+  | 'feedback'
+  | 'chatbot'
+  | 'users'
+  | 'broadcast';
 type SchoolInspectorTab = 'features' | 'branding' | 'community' | 'gallery' | 'teachers' | 'students' | 'content';
 
 function formatDateTime(iso?: string): string {
@@ -78,11 +100,15 @@ function formatDateTime(iso?: string): string {
   }
 }
 
-export const PlatformAdminConsole: React.FC = () => {
+export const PlatformAdminConsole: React.FC<{ initialSection?: string }> = ({
+  initialSection,
+}) => {
   const { user, teacher, student } = useAuth();
   const isAllowed = isSuperAdminUser(user, teacher, student);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    initialSection === 'security' ? 'security' : 'overview'
+  );
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,10 +171,43 @@ export const PlatformAdminConsole: React.FC = () => {
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
 
+  // Global Security Activity, Student Password Updates & Feedback Inbox state
+  const [securitySummaries, setSecuritySummaries] = useState<any[]>([]);
+  const [securityHistory, setSecurityHistory] = useState<LoginActivityEntry[]>([]);
+  const [securitySearch, setSecuritySearch] = useState('');
+  const [securityRoleFilter, setSecurityRoleFilter] = useState<'all' | 'TEACHER' | 'STUDENT' | 'ADMIN'>('all');
+  const [confirmForceLogoutUser, setConfirmForceLogoutUser] = useState<string | null>(null);
+  const [forcingLogoutUserId, setForcingLogoutUserId] = useState<string | null>(null);
+
+  const [passwordUpdates, setPasswordUpdates] = useState<StudentPasswordUpdateLog[]>([]);
+  const [unreadPasswordUpdatesCount, setUnreadPasswordUpdatesCount] = useState(0);
+  const [passwordUpdateSearch, setPasswordUpdateSearch] = useState('');
+  const [passwordUpdateSchoolFilter, setPasswordUpdateSchoolFilter] = useState('all');
+  const [hiddenPasswordUpdateIds, setHiddenPasswordUpdateIds] = useState<Record<string, boolean>>({});
+  const [copiedPasswordUpdateId, setCopiedPasswordUpdateId] = useState<string | null>(null);
+  const [markingPasswordUpdates, setMarkingPasswordUpdates] = useState(false);
+
+  const [feedbackList, setFeedbackList] = useState<UserFeedbackItem[]>([]);
+  const [feedbackCounts, setFeedbackCounts] = useState<{ total: number; open: number; reviewed: number; resolved: number }>({
+    total: 0,
+    open: 0,
+    reviewed: 0,
+    resolved: 0,
+  });
+  const [feedbackFilter, setFeedbackFilter] = useState<'all' | 'open' | 'reviewed' | 'resolved'>('all');
+  const [feedbackDraftNotes, setFeedbackDraftNotes] = useState<Record<string, string>>({});
+  const [savingFeedbackId, setSavingFeedbackId] = useState<string | null>(null);
+
   const showToast = (msg: string) => {
     setStatusBanner(msg);
     setTimeout(() => setStatusBanner((prev) => (prev === msg ? null : prev)), 3500);
   };
+
+  useEffect(() => {
+    if (initialSection === 'security') {
+      setActiveTab('security');
+    }
+  }, [initialSection]);
 
   const loadAllData = async (silent = false) => {
     if (!isAllowed) return;
@@ -157,12 +216,15 @@ export const PlatformAdminConsole: React.FC = () => {
       else setRefreshing(true);
       setError(null);
 
-      const [ov, cs, sc, us, hr] = await Promise.all([
+      const [ov, cs, sc, us, hr, secAct, fbRes, pwUpdRes] = await Promise.all([
         api.superAdmin.getOverview(),
         api.superAdmin.getChatbotSessions(),
         api.superAdmin.getSchools(),
         api.superAdmin.getUsers(),
         api.superAdmin.getHealthRadar(),
+        api.superAdmin.getSecurityActivity().catch(() => ({ user_summaries: [], history: [] })),
+        api.superAdmin.getFeedback().catch(() => ({ feedback: [], counts: { total: 0, open: 0, reviewed: 0, resolved: 0 } })),
+        api.superAdmin.getPasswordUpdates().catch(() => ({ updates: [], unread_count: 0 })),
       ]);
 
       setOverview(ov);
@@ -173,11 +235,81 @@ export const PlatformAdminConsole: React.FC = () => {
       setSchools(sc.schools || []);
       setMembers(us.members || []);
       setHealthRadar(hr || null);
+      setSecuritySummaries(secAct?.user_summaries || []);
+      setSecurityHistory(secAct?.history || []);
+      setFeedbackList(fbRes?.feedback || []);
+      setFeedbackCounts(fbRes?.counts || { total: 0, open: 0, reviewed: 0, resolved: 0 });
+      setPasswordUpdates(pwUpdRes?.updates || []);
+      setUnreadPasswordUpdatesCount(pwUpdRes?.unread_count ?? (pwUpdRes?.updates || []).filter((u: any) => !u.seen_by_admin).length);
     } catch (err: any) {
       setError(err?.message || 'Unable to load control center data.');
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleMarkPasswordUpdatesSeen = async (id?: string) => {
+    setMarkingPasswordUpdates(true);
+    try {
+      const res = await api.superAdmin.markPasswordUpdatesSeen(id);
+      setPasswordUpdates((prev) =>
+        prev.map((item) => (!id || item.id === id ? { ...item, seen_by_admin: true } : item))
+      );
+      setUnreadPasswordUpdatesCount(res?.unread_count ?? 0);
+      window.dispatchEvent(new Event('academiq:notifications-updated'));
+      showToast(id ? 'Password notification marked as seen.' : 'All password notifications marked as seen.');
+    } catch (err: any) {
+      setError(err?.message || 'Could not update password notification status.');
+    } finally {
+      setMarkingPasswordUpdates(false);
+    }
+  };
+
+  const handleCopyPasswordUpdate = async (id: string, pwd: string) => {
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setCopiedPasswordUpdateId(id);
+      setTimeout(() => setCopiedPasswordUpdateId((prev) => (prev === id ? null : prev)), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleForceLogoutUser = async (userId: string) => {
+    setForcingLogoutUserId(userId);
+    setError(null);
+    try {
+      const res = await api.superAdmin.logoutAllUser(userId);
+      showToast(res.message || 'User signed out from all devices.');
+      setConfirmForceLogoutUser(null);
+      await loadAllData(true);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to sign out user devices.');
+    } finally {
+      setForcingLogoutUserId(null);
+    }
+  };
+
+  const handleUpdateFeedbackStatus = async (
+    id: string,
+    status: 'open' | 'reviewed' | 'resolved'
+  ) => {
+    setSavingFeedbackId(id);
+    setError(null);
+    try {
+      const note = feedbackDraftNotes[id];
+      const res = await api.superAdmin.updateFeedback(id, {
+        status,
+        admin_note: note,
+      });
+      setFeedbackList((prev) => prev.map((f) => (f.id === id ? res.feedback : f)));
+      showToast('Feedback report updated.');
+      await loadAllData(true);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update feedback report.');
+    } finally {
+      setSavingFeedbackId(null);
     }
   };
 
@@ -310,6 +442,7 @@ export const PlatformAdminConsole: React.FC = () => {
         temporary_password: res.temporary_password,
       });
       showToast(`Temporary password generated for ${res.name}.`);
+      await loadAllData(true);
     } catch (err: any) {
       setError(err?.message || 'Failed to generate temporary password.');
       setResetTarget(null);
@@ -570,6 +703,11 @@ export const PlatformAdminConsole: React.FC = () => {
             icon: Building2,
           },
           {
+            id: 'promotion',
+            label: 'Year Promotion & Archives',
+            icon: GraduationCap,
+          },
+          {
             id: 'communities',
             label: 'Class Chats & Communities',
             icon: MessagesSquare,
@@ -580,6 +718,16 @@ export const PlatformAdminConsole: React.FC = () => {
             icon: Camera,
           },
           { id: 'vault', label: 'Backup Vault (.academiq)', icon: FileKey2 },
+          {
+            id: 'security',
+            label: `Security & Passwords (${unreadPasswordUpdatesCount > 0 ? `${unreadPasswordUpdatesCount} New` : securityHistory.length})`,
+            icon: ShieldCheck,
+          },
+          {
+            id: 'feedback',
+            label: `Feedback & Bugs (${feedbackCounts.open > 0 ? `${feedbackCounts.open} Open` : feedbackCounts.total})`,
+            icon: MessageSquarePlus,
+          },
           {
             id: 'chatbot',
             label: `Chatbot Logs (${chatSessions.length})`,
@@ -651,6 +799,11 @@ export const PlatformAdminConsole: React.FC = () => {
           onRestored={() => loadAllData(true)}
           onToast={showToast}
         />
+      )}
+
+      {/* CROSS-SCHOOL ACADEMIC YEAR PROMOTION & ARCHIVE ENGINE */}
+      {activeTab === 'promotion' && (
+        <AcademicPromotionConsole mode="admin" schools={schools} />
       )}
 
       {/* TAB 1: OVERVIEW */}
@@ -738,6 +891,120 @@ export const PlatformAdminConsole: React.FC = () => {
               );
             })}
           </div>
+
+          {/* Student Password Update Notifications Banner (All Schools) */}
+          {passwordUpdates.length > 0 && (
+            <div
+              className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+                unreadPasswordUpdatesCount > 0
+                  ? 'bg-emerald-50/90 border-emerald-300'
+                  : 'bg-white border-slate-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                      <span>Student Password Update Alerts (All Schools)</span>
+                      {unreadPasswordUpdatesCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                          {unreadPasswordUpdatesCount} New
+                        </span>
+                      )}
+                    </h2>
+                    <p className="text-[11px] text-slate-600">
+                      Real-time notifications whenever any student across any registered school updates their password.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {unreadPasswordUpdatesCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={markingPasswordUpdates}
+                      onClick={() => void handleMarkPasswordUpdatesSeen()}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-[11px] font-bold cursor-pointer"
+                    >
+                      Mark All Seen
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('security')}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-800 hover:bg-indigo-900 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    View All ({passwordUpdates.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-2">
+                {passwordUpdates.slice(0, 3).map((pu) => {
+                  const isHidden = !!hiddenPasswordUpdateIds[pu.id];
+                  return (
+                    <div
+                      key={pu.id}
+                      className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {!pu.seen_by_admin && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold uppercase">
+                              New
+                            </span>
+                          )}
+                          <span className="font-bold text-slate-900">{pu.student_name}</span>
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
+                            {pu.student_id}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            • {pu.class_name} - Sec {pu.section} • <strong>{pu.academy_name}</strong>
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          {pu.student_name} updated their password via{' '}
+                          <strong>{pu.change_source === 'first_login' ? 'First Login Setup' : 'Profile Settings'}</strong>{' '}
+                          • {formatDateTime(pu.updated_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase">Password:</span>
+                        <span className="font-mono text-xs font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg select-all">
+                          {isHidden ? '••••••••' : pu.updated_password}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHiddenPasswordUpdateIds((prev) => ({ ...prev, [pu.id]: !prev[pu.id] }))
+                          }
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                          title={isHidden ? 'Show password' : 'Hide password'}
+                        >
+                          {isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPasswordUpdate(pu.id, pu.updated_password)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          {copiedPasswordUpdateId === pu.id ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedPasswordUpdateId === pu.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Live Platform Activity Feed */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -1400,6 +1667,27 @@ export const PlatformAdminConsole: React.FC = () => {
                                       Parent: {s.parent_name} ({s.parent_phone || '—'})
                                     </p>
                                   )}
+                                  {s.student_updated_password && (
+                                    <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px]">
+                                      <FileKey2 className="w-3 h-3 text-emerald-600" />
+                                      <span className="text-emerald-800 font-semibold">Updated Password:</span>
+                                      <span className="font-mono font-extrabold text-emerald-900 select-all">
+                                        {s.student_updated_password}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyPasswordUpdate(`stu-row-${s.id}`, s.student_updated_password)}
+                                        className="ml-1 text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                                        title="Copy updated password"
+                                      >
+                                        {copiedPasswordUpdateId === `stu-row-${s.id}` ? (
+                                          <Check className="w-3 h-3" />
+                                        ) : (
+                                          <Copy className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
 
@@ -1918,6 +2206,520 @@ export const PlatformAdminConsole: React.FC = () => {
               <span>{broadcasting ? 'Sending...' : 'Deliver Broadcast'}</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* TAB: SECURITY, PASSWORD NOTIFICATIONS & ALL-USER LOGIN DEVICE HISTORY */}
+      {activeTab === 'security' && (
+        <div className="space-y-5">
+          {/* Student Password Update Notifications (All Schools) */}
+          <div className="bg-white rounded-2xl border border-emerald-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-50 to-teal-50/60 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <FileKey2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                    <span>Student Password Update Notifications (All Schools)</span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold">
+                      {passwordUpdates.length} Total
+                    </span>
+                    {unreadPasswordUpdatesCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                        {unreadPasswordUpdatesCount} Unread
+                      </span>
+                    )}
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    Every password update by any student across all registered schools appears here with the new password and alert message.
+                  </p>
+                </div>
+              </div>
+
+              {unreadPasswordUpdatesCount > 0 && (
+                <button
+                  type="button"
+                  disabled={markingPasswordUpdates}
+                  onClick={() => void handleMarkPasswordUpdatesSeen()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Mark All Seen</span>
+                </button>
+              )}
+            </div>
+
+            <div className="p-3.5 border-b border-slate-100 flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={passwordUpdateSearch}
+                  onChange={(e) => setPasswordUpdateSearch(e.target.value)}
+                  placeholder="Search student name, ID, roll no, class, school, or password..."
+                  className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200"
+                />
+              </div>
+              <select
+                value={passwordUpdateSchoolFilter}
+                onChange={(e) => setPasswordUpdateSchoolFilter(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+              >
+                <option value="all">All Schools</option>
+                {Array.from(
+                  new Map(
+                    [
+                      ...schools.map((s) => [s.academy_id, s.academy_name] as [string, string]),
+                      ...passwordUpdates.map((p) => [p.academy_id, p.academy_name] as [string, string]),
+                    ]
+                  ).entries()
+                ).map(([aid, aname]) => (
+                  <option key={aid} value={aid}>
+                    {aname}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
+              {(() => {
+                const q = passwordUpdateSearch.trim().toLowerCase();
+                const filteredUpdates = passwordUpdates.filter((pu) => {
+                  if (passwordUpdateSchoolFilter !== 'all' && pu.academy_id !== passwordUpdateSchoolFilter) {
+                    return false;
+                  }
+                  if (!q) return true;
+                  return (
+                    (pu.student_name || '').toLowerCase().includes(q) ||
+                    (pu.student_id || '').toLowerCase().includes(q) ||
+                    (pu.roll_number || '').toLowerCase().includes(q) ||
+                    (pu.class_name || '').toLowerCase().includes(q) ||
+                    (pu.academy_name || '').toLowerCase().includes(q) ||
+                    (pu.updated_password || '').toLowerCase().includes(q)
+                  );
+                });
+
+                if (filteredUpdates.length === 0) {
+                  return (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      No student password updates recorded matching this filter yet.
+                    </div>
+                  );
+                }
+
+                return filteredUpdates.map((pu) => {
+                  const isHidden = !!hiddenPasswordUpdateIds[pu.id];
+                  return (
+                    <div
+                      key={pu.id}
+                      className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                        !pu.seen_by_admin ? 'bg-emerald-50/40' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {!pu.seen_by_admin && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase">
+                              New
+                            </span>
+                          )}
+                          <span className="text-xs sm:text-sm font-bold text-slate-900">
+                            {pu.student_name}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono text-[10px] font-bold">
+                            {pu.student_id} · Roll #{pu.roll_number}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                            {pu.class_name} - Sec {pu.section}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-violet-50 text-violet-800 text-[10px] font-bold">
+                            {pu.academy_name}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700">
+                          {pu.student_name} ({pu.student_id} • {pu.class_name} - Sec {pu.section}, {pu.academy_name}) updated their portal password to:{' '}
+                          <span className="font-mono font-extrabold text-emerald-800">
+                            {isHidden ? '••••••••' : pu.updated_password}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Source: {pu.change_source === 'first_login' ? 'First Login Security Setup' : 'Student Profile Settings'} •{' '}
+                          {formatDateTime(pu.updated_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                          <span className="text-[10px] font-bold uppercase text-emerald-700">New Password:</span>
+                          <span className="font-mono text-xs font-extrabold text-emerald-900 select-all">
+                            {isHidden ? '••••••••' : pu.updated_password}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHiddenPasswordUpdateIds((prev) => ({ ...prev, [pu.id]: !prev[pu.id] }))
+                          }
+                          className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                          title={isHidden ? 'Show password' : 'Hide password'}
+                        >
+                          {isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPasswordUpdate(pu.id, pu.updated_password)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {copiedPasswordUpdateId === pu.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedPasswordUpdateId === pu.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        {!pu.seen_by_admin && (
+                          <button
+                            type="button"
+                            disabled={markingPasswordUpdates}
+                            onClick={() => void handleMarkPasswordUpdatesSeen(pu.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Mark Seen</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={securitySearch}
+                onChange={(e) => setSecuritySearch(e.target.value)}
+                placeholder="Search user, school, device, IP, or login ID..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200"
+              />
+            </div>
+            <select
+              value={securityRoleFilter}
+              onChange={(e) => setSecurityRoleFilter(e.target.value as any)}
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+            >
+              <option value="all">All Roles</option>
+              <option value="TEACHER">Teachers</option>
+              <option value="STUDENT">Students</option>
+              <option value="ADMIN">Admins</option>
+            </select>
+          </div>
+
+          {/* All Users Last Login Summary */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>All Users — Last Login Time &amp; Device Status ({securitySummaries.length})</span>
+              </h2>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {securitySummaries
+                .filter((u) => {
+                  if (securityRoleFilter !== 'all' && u.role !== securityRoleFilter) return false;
+                  const q = securitySearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (u.name || '').toLowerCase().includes(q) ||
+                    (u.email || '').toLowerCase().includes(q) ||
+                    (u.login_id || '').toLowerCase().includes(q) ||
+                    (u.academy_name || '').toLowerCase().includes(q) ||
+                    (u.last_device_label || '').toLowerCase().includes(q) ||
+                    (u.last_ip_address || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((u) => (
+                  <div
+                    key={u.user_id}
+                    className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900">{u.name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            u.role === 'ADMIN'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : u.role === 'TEACHER'
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                          v{u.session_version || 1} · {u.active_sessions || 0} active
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 truncate">
+                        {u.email} · {u.academy_name} · ID: <span className="font-mono">{u.login_id}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+                        <span>
+                          Last Login: <strong>{formatDateTime(u.last_login_at)}</strong>
+                        </span>
+                        <span>·</span>
+                        <span>{u.last_device_label}</span>
+                        <span>·</span>
+                        <span className="font-mono">IP: {u.last_ip_address}</span>
+                      </p>
+                    </div>
+
+                    {!u.is_super_admin && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {confirmForceLogoutUser === u.user_id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={forcingLogoutUserId === u.user_id}
+                              onClick={() => void handleForceLogoutUser(u.user_id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              {forcingLogoutUserId === u.user_id ? '...' : 'Confirm Revoke'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmForceLogoutUser(null)}
+                              className="px-2 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmForceLogoutUser(u.user_id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 bg-rose-50/70 hover:bg-rose-100 text-xs font-semibold cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Force Logout All</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          {/* Live Platform Device Login History */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-indigo-600" />
+                <span>Platform Login Device Audit Log ({securityHistory.length})</span>
+              </h3>
+            </div>
+
+            {securityHistory.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No login activity recorded yet. New teacher and student logins will appear here.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
+                {securityHistory
+                  .filter((h) => {
+                    if (securityRoleFilter !== 'all' && h.role !== securityRoleFilter) return false;
+                    const q = securitySearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      (h.user_name || '').toLowerCase().includes(q) ||
+                      (h.user_email || '').toLowerCase().includes(q) ||
+                      (h.academy_name || '').toLowerCase().includes(q) ||
+                      (h.device_label || '').toLowerCase().includes(q) ||
+                      (h.ip_address || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
+                          {entry.device_type === 'Mobile' ? (
+                            <Smartphone className="w-4 h-4 text-emerald-600" />
+                          ) : entry.device_type === 'Tablet' ? (
+                            <Tablet className="w-4 h-4 text-amber-600" />
+                          ) : (
+                            <Laptop className="w-4 h-4 text-indigo-600" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900">{entry.user_name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-semibold">
+                              {entry.role}
+                            </span>
+                            <span className="text-[11px] text-slate-600">{entry.device_label}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            {entry.academy_name || 'Academiq'} · IP: <span className="font-mono">{entry.ip_address}</span> ·{' '}
+                            <span className="tabular-nums">{formatDateTime(entry.logged_in_at)}</span>
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold self-start sm:self-auto ${
+                          entry.revoked
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {entry.revoked ? 'Revoked' : 'Active'}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: USER FEEDBACK & BUG REPORTS INBOX */}
+      {activeTab === 'feedback' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] text-slate-500 font-semibold">Total Submissions</p>
+              <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{feedbackCounts.total}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] text-amber-700 font-semibold">Open</p>
+              <p className="text-2xl font-black text-amber-700 mt-1 tabular-nums">{feedbackCounts.open}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] text-indigo-700 font-semibold">Reviewed</p>
+              <p className="text-2xl font-black text-indigo-700 mt-1 tabular-nums">{feedbackCounts.reviewed}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] text-emerald-700 font-semibold">Resolved</p>
+              <p className="text-2xl font-black text-emerald-700 mt-1 tabular-nums">{feedbackCounts.resolved}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {(['all', 'open', 'reviewed', 'resolved'] as const).map((statusKey) => (
+              <button
+                key={statusKey}
+                type="button"
+                onClick={() => setFeedbackFilter(statusKey)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize cursor-pointer ${
+                  feedbackFilter === statusKey
+                    ? 'bg-indigo-800 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600'
+                }`}
+              >
+                {statusKey}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3">
+            {feedbackList.filter((f) => feedbackFilter === 'all' || f.status === feedbackFilter).length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">
+                No feedback or bug reports in this filter.
+              </div>
+            ) : (
+              feedbackList
+                .filter((f) => feedbackFilter === 'all' || f.status === feedbackFilter)
+                .map((fb) => (
+                  <div
+                    key={fb.id}
+                    className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900">{fb.subject}</span>
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold uppercase">
+                            {fb.category.replace('_', ' ')}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              fb.status === 'resolved'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : fb.status === 'reviewed'
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {fb.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          By <strong>{fb.user_name}</strong> ({fb.user_role}) · {fb.academy_name || 'Campus'} ·{' '}
+                          {fb.device_label || 'Web'} {fb.current_view ? `· View: ${fb.current_view}` : ''} ·{' '}
+                          {formatDateTime(fb.created_at)}
+                        </p>
+                      </div>
+
+                      {typeof fb.rating === 'number' && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {[1, 2, 3, 4, 5].map((st) => (
+                            <Star
+                              key={st}
+                              className={`w-3.5 h-3.5 ${
+                                st <= fb.rating! ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-slate-700 bg-slate-50 rounded-xl p-3 border border-slate-200">
+                      {fb.message}
+                    </p>
+
+                    <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                      <input
+                        type="text"
+                        value={feedbackDraftNotes[fb.id] ?? fb.admin_note ?? ''}
+                        onChange={(e) =>
+                          setFeedbackDraftNotes((prev) => ({ ...prev, [fb.id]: e.target.value }))
+                        }
+                        placeholder="Add optional admin note..."
+                        className="flex-1 px-3 py-1.5 text-xs rounded-xl border border-slate-200"
+                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(['open', 'reviewed', 'resolved'] as const).map((nextStatus) => (
+                          <button
+                            key={nextStatus}
+                            type="button"
+                            disabled={savingFeedbackId === fb.id}
+                            onClick={() => void handleUpdateFeedbackStatus(fb.id, nextStatus)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold capitalize cursor-pointer border ${
+                              fb.status === nextStatus
+                                ? 'bg-indigo-800 text-white border-indigo-800'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {nextStatus}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))
+            )}
+          </div>
         </div>
       )}
 

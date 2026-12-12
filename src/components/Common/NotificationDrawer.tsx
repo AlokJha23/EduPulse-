@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import { NotificationItem } from '../../types';
-import { Bell, Check, X, BookOpen, FileCheck2, HelpCircle, Megaphone, Award, MessageSquare } from 'lucide-react';
+import { Bell, Check, X, BookOpen, FileCheck2, HelpCircle, Megaphone, Award, MessageSquare, KeyRound } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { isSuperAdminUser } from '../../utils/rbac';
 
 interface NotificationDrawerProps {
   isOpen?: boolean;
@@ -14,6 +16,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   onClose,
   onNavigate,
 }) => {
+  const { user, teacher, student } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -51,6 +54,9 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         else if (item.type === 'marks') onNavigate('marks');
         else if (item.type === 'announcement') onNavigate('announcements', item.reference_id);
         else if (item.type === 'doubt') onNavigate('doubts', item.reference_id);
+        else if (item.type === 'security' && isSuperAdminUser(user, teacher, student)) {
+          onNavigate('platform-admin', 'security');
+        }
         onClose();
       }
     } catch (err) {
@@ -82,6 +88,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         return <Megaphone className="w-4 h-4 text-rose-500" />;
       case 'doubt':
         return <MessageSquare className="w-4 h-4 text-indigo-600" />;
+      case 'security':
+        return <KeyRound className="w-4 h-4 text-emerald-600" />;
       default:
         return <Bell className="w-4 h-4 text-indigo-500" />;
     }

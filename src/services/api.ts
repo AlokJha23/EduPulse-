@@ -16,6 +16,8 @@ import {
   DoubtReply,
   SchoolProfileDetails,
   StudentVisibleSchoolField,
+  LoginActivityEntry,
+  UserFeedbackItem,
 } from '../types';
 import { OfflineStorageEngine } from './offlineStorage';
 import { generateSmartChatbotReply } from '../utils/smartChatbotEngine';
@@ -198,6 +200,7 @@ async function handleResponse<T>(res: Response, options?: { isAuthAttempt?: bool
     }
     throw new HttpError(data.error || 'An unexpected error occurred.', res.status, false);
   }
+  staticBackendUnavailable = false;
   return data as T;
 }
 
@@ -324,10 +327,19 @@ export const api = {
         },
         15000
       );
-      return await handleResponse<{ success: boolean; message: string }>(res);
+      const result = await handleResponse<{ success: boolean; message: string }>(res);
+      OfflineStorageEngine.syncPasswordChangeFromClient(payload.new_password);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('academiq:notifications-updated'));
+      }
+      return result;
     } catch (err) {
       if (!shouldUseOfflineFallback(err)) throw err;
-      return OfflineStorageEngine.changePassword(payload);
+      const result = OfflineStorageEngine.changePassword(payload);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('academiq:notifications-updated'));
+      }
+      return result;
     }
   },
 
@@ -349,6 +361,78 @@ export const api = {
     } catch (err) {
       if (!shouldUseOfflineFallback(err)) throw err;
       return OfflineStorageEngine.getMe();
+    }
+  },
+
+  async getSecurityActivity(): Promise<{
+    user_id: string;
+    last_login_at: string | null;
+    current_session_id: string | null;
+    session_version: number;
+    history: LoginActivityEntry[];
+  }> {
+    try {
+      const res = await apiFetch(`${API_BASE}/auth/security-activity`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<any>(res);
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
+      return OfflineStorageEngine.getSecurityActivity();
+    }
+  },
+
+  async logoutAllDevices(): Promise<{
+    success: boolean;
+    session_version: number;
+    message: string;
+  }> {
+    try {
+      const res = await apiFetch(`${API_BASE}/auth/logout-all`, {
+        method: 'POST',
+        headers: getHeaders(),
+      });
+      const data = await handleResponse<any>(res);
+      OfflineStorageEngine.logoutAllDevices();
+      return data;
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) {
+        OfflineStorageEngine.logoutAllDevices();
+        throw err;
+      }
+      return OfflineStorageEngine.logoutAllDevices();
+    }
+  },
+
+  async submitFeedback(payload: {
+    category: 'bug' | 'feature' | 'ui_theme' | 'general';
+    rating?: number;
+    subject: string;
+    message: string;
+    current_view?: string;
+  }): Promise<{ success: boolean; feedback: UserFeedbackItem; message: string }> {
+    try {
+      const res = await apiFetch(`${API_BASE}/feedback`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await handleResponse<any>(res);
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
+      return OfflineStorageEngine.submitFeedback(payload);
+    }
+  },
+
+  async getMyFeedback(): Promise<{ feedback: UserFeedbackItem[] }> {
+    try {
+      const res = await apiFetch(`${API_BASE}/feedback/my`, {
+        headers: getHeaders(),
+      });
+      return await handleResponse<{ feedback: UserFeedbackItem[] }>(res);
+    } catch (err) {
+      if (!shouldUseOfflineFallback(err)) throw err;
+      return OfflineStorageEngine.getMyFeedback();
     }
   },
 
@@ -630,7 +714,9 @@ export const api = {
           method: 'POST',
           headers: getHeaders(),
         });
-        return await handleResponse<{ student_id: string; temporary_password: string; student_name: string }>(res);
+        const data = await handleResponse<{ student_id: string; temporary_password: string; student_name: string }>(res);
+        OfflineStorageEngine.clearStudentUpdatedPasswordLocal(id);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.resetStudentPassword(id);
@@ -1621,6 +1707,133 @@ export const api = {
         return OfflineStorageEngine.deleteGalleryPhoto(photoId);
       }
     },
+
+    // Streaks, Class-Wise Badges & School Leaderboard (Teacher Exclusive Control)
+    async getLeaderboard(className?: string) {
+      try {
+        const qs = className ? buildQueryString({ class_name: className }) : '';
+        const res = await apiFetch(`${API_BASE}/teacher/leaderboard${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        const allAwards = [
+          ...(Array.isArray(data?.class_badge_history) ? data.class_badge_history : []),
+          ...(Array.isArray(data?.school_badge_holders) ? data.school_badge_holders : []),
+        ];
+        if (allAwards.length > 0) {
+          OfflineStorageEngine.syncBadgesFromServer(allAwards);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getLeaderboardData(className);
+      }
+    },
+
+    async awardBadge(payload: any) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/badges`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.syncBadgesFromServer([data]);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.awardBadge(payload);
+      }
+    },
+
+    async syncClassBadges(className?: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/badges/sync-class`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ class_name: className }),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.syncClassBadges(className);
+      }
+    },
+
+    async revokeBadge(badgeId: string, hard = false) {
+      try {
+        const res = await apiFetch(
+          `${API_BASE}/teacher/badges/${badgeId}${hard ? '?hard=true' : ''}`,
+          {
+            method: 'DELETE',
+            headers: getHeaders(),
+          }
+        );
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.revokeBadge(badgeId, hard);
+      }
+    },
+
+    // Academic Year Promotion & Archive Engine
+    async getPromotionPreview() {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/promotion/preview`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (Array.isArray(data?.archives)) {
+          OfflineStorageEngine.syncArchivesFromServer(data.archives);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getPromotionPreview();
+      }
+    },
+
+    async executePromotion(payload: {
+      from_class: string;
+      to_class?: string;
+      closing_academic_year?: string;
+      next_academic_year?: string;
+      archive_and_reset_active?: boolean;
+      deactivate_graduated?: boolean;
+      decisions?: any[];
+    }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/promotion/execute`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        if (data?.batch) {
+          OfflineStorageEngine.syncArchivesFromServer([data.batch]);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.executePromotion(payload);
+      }
+    },
+
+    async getPromotionArchives() {
+      try {
+        const res = await apiFetch(`${API_BASE}/teacher/promotion/archives`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<{ archives: any[] }>(res);
+        if (Array.isArray(data?.archives)) {
+          OfflineStorageEngine.syncArchivesFromServer(data.archives);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminArchives();
+      }
+    },
   },
 
   // Student Endpoints
@@ -2067,10 +2280,240 @@ export const api = {
         return OfflineStorageEngine.toggleGalleryLike(photoId);
       }
     },
+
+    // Streaks, Own-Class Badges/History, School Leaderboard & Strict Classmates Directory
+    async getLeaderboard() {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/leaderboard`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        const allAwards = [
+          ...(Array.isArray(data?.class_badge_history) ? data.class_badge_history : []),
+          ...(Array.isArray(data?.school_badge_holders) ? data.school_badge_holders : []),
+        ];
+        if (allAwards.length > 0) {
+          OfflineStorageEngine.syncBadgesFromServer(allAwards);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getLeaderboardData();
+      }
+    },
+
+    async getClassmates() {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/classmates`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getClassmatesDirectory();
+      }
+    },
+
+    // Personal Study Planner & Pomodoro Focus Timer
+    async getStudyPlanner() {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.syncStudyPlannerFromServer(data);
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudyPlannerData();
+      }
+    },
+
+    async createStudyExam(payload: {
+      exam_name: string;
+      subject: string;
+      exam_date: string;
+      daily_goal_minutes?: number;
+      notes?: string;
+    }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/exams`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.syncStudyPlannerFromServer({ exams: [data] });
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createStudyExam(payload);
+      }
+    },
+
+    async deleteStudyExam(examId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/exams/${examId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteStudyExam(examId);
+      }
+    },
+
+    async createStudyTask(payload: {
+      title: string;
+      subject?: string;
+      chapter?: string;
+      exam_id?: string;
+      planned_date?: string;
+      priority?: 'high' | 'normal';
+      target_pomodoros?: number;
+    }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/tasks`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.syncStudyPlannerFromServer({ tasks: [data] });
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.createStudyTask(payload);
+      }
+    },
+
+    async autoPlanStudyTasks() {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/tasks/auto-plan`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (Array.isArray(data?.created)) {
+          OfflineStorageEngine.syncStudyPlannerFromServer({ tasks: data.created });
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.autoPlanDailyStudyChecklist();
+      }
+    },
+
+    async updateStudyTask(
+      taskId: string,
+      patch: { completed?: boolean; title?: string; subject?: string; priority?: 'high' | 'normal' }
+    ) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/tasks/${taskId}`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(patch),
+        });
+        const data = await handleResponse<any>(res);
+        OfflineStorageEngine.syncStudyPlannerFromServer({ tasks: [data] });
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.updateStudyTask(taskId, patch);
+      }
+    },
+
+    async deleteStudyTask(taskId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/tasks/${taskId}`, {
+          method: 'DELETE',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.deleteStudyTask(taskId);
+      }
+    },
+
+    async recordStudyFocusSession(payload: {
+      task_id?: string;
+      task_title?: string;
+      subject?: string;
+      mode?: 'focus' | 'short_break' | 'long_break';
+      duration_minutes?: number;
+      date?: string;
+    }) {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/study-planner/sessions`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        if (data?.session) {
+          OfflineStorageEngine.syncStudyPlannerFromServer({ sessions: [data.session] });
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.recordStudyFocusSession(payload);
+      }
+    },
+
+    async getMyArchives() {
+      try {
+        const res = await apiFetch(`${API_BASE}/student/archives`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<{ archives: import('../types').StudentArchiveRecord[] }>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getStudentOwnArchives();
+      }
+    },
   },
 
   // Built-in Support & Academic Assistant
   chatbot: {
+    async getStatus(): Promise<{ published: boolean; mode: 'ai' | 'manual' }> {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return { published: false, mode: 'manual' };
+      }
+      try {
+        const res = await fetchWithTimeout(`${API_BASE}/chatbot/status`, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: getHeaders(),
+        }, 4000).catch(async () => {
+          // Probe directly even if staticBackendUnavailable had latched earlier
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 4000);
+          return await fetch(`${API_BASE}/chatbot/status`, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: getHeaders(),
+            signal: controller.signal,
+          }).finally(() => clearTimeout(timer));
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.ok) {
+            staticBackendUnavailable = false;
+            return {
+              published: Boolean(data.published),
+              mode: data.mode === 'ai' ? 'ai' : 'manual',
+            };
+          }
+        }
+      } catch {
+        // Offline or unreachable
+      }
+      return { published: false, mode: 'manual' };
+    },
+
     async trackOpen(payload: {
       sessionId: string;
       visitorName?: string;
@@ -2078,7 +2521,7 @@ export const api = {
       visitorPhone?: string;
       visitorStatus?: string;
     }): Promise<void> {
-      if (staticBackendUnavailable) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 6000);
@@ -2088,8 +2531,9 @@ export const api = {
           body: JSON.stringify(payload),
           signal: controller.signal,
         }).finally(() => clearTimeout(timer));
-        if (res.status === 404 || res.status === 405) {
-          staticBackendUnavailable = true;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          staticBackendUnavailable = false;
         }
       } catch {
         // Silent background telemetry ignore
@@ -2128,24 +2572,9 @@ export const api = {
       visitorEmail?: string;
       visitorPhone?: string;
       visitorStatus?: string;
-    }): Promise<{ reply: string; timestamp: string }> {
-      try {
-        const res = await apiFetch(
-          `${API_BASE}/chatbot/message`,
-          {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify(payload),
-          },
-          28000
-        );
-        return await handleResponse<{ reply: string; timestamp: string }>(res);
-      } catch (err: any) {
-        if (err?.name === 'AbortError') {
-          throw new Error('Assistant took too long to respond. Please tap Retry.');
-        }
-        if (!shouldUseOfflineFallback(err)) throw err;
-
+      forceManual?: boolean;
+    }): Promise<{ reply: string; timestamp: string; mode?: 'ai' | 'manual' }> {
+      const buildManualResponse = () => {
         const me = OfflineStorageEngine.getMe();
         const db = OfflineStorageEngine.getDB();
         const role: 'TEACHER' | 'STUDENT' | 'GUEST' =
@@ -2170,7 +2599,48 @@ export const api = {
             },
           },
         });
-        return { reply, timestamp: new Date().toISOString() };
+        return { reply, timestamp: new Date().toISOString(), mode: 'manual' as const };
+      };
+
+      const isOfflineBrowser = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (isOfflineBrowser || payload.forceManual) {
+        return buildManualResponse();
+      }
+
+      // Always attempt live server request directly (bypassing any stale staticBackendUnavailable latch)
+      // so published apps never get trapped in Manual Mode.
+      try {
+        const res = await fetchWithTimeout(
+          `${API_BASE}/chatbot/message`,
+          {
+            method: 'POST',
+            headers: getHeaders(),
+            body: JSON.stringify(payload),
+          },
+          28000
+        ).catch(async (err) => {
+          if (staticBackendUnavailable) {
+            // Reset and retry direct fetch once in case staticBackendUnavailable latched earlier
+            staticBackendUnavailable = false;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 28000);
+            return await fetch(`${API_BASE}/chatbot/message`, {
+              method: 'POST',
+              headers: getHeaders(),
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            }).finally(() => clearTimeout(timer));
+          }
+          throw err;
+        });
+        const data = await handleResponse<{ reply: string; timestamp: string; mode?: 'ai' | 'manual' }>(res);
+        return data;
+      } catch (err: any) {
+        // When offline, timed out, or backend unreachable/unpublished -> smoothly use Manual Mode
+        if (err?.name === 'AbortError' || shouldUseOfflineFallback(err)) {
+          return buildManualResponse();
+        }
+        throw err;
       }
     },
   },
@@ -2186,6 +2656,7 @@ export const api = {
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         const db = OfflineStorageEngine.getDB();
+        const pwList = Array.isArray(db.password_updates) ? db.password_updates : [];
         return {
           stats: {
             total_schools: new Set(db.teachers.map((t) => t.academy_id || t.id)).size,
@@ -2194,8 +2665,16 @@ export const api = {
             total_classes: db.classes.length,
             total_tests: db.tests.length,
             total_materials: db.materials.length,
+            password_updates_count: pwList.length,
+            unread_password_updates_count: pwList.filter((p) => !p.seen_by_admin).length,
           },
-          recent_activity: [],
+          recent_activity: pwList.slice(0, 10).map((pu) => ({
+            id: `act-pwupd-${pu.id}`,
+            type: 'student',
+            title: `Password Updated: ${pu.student_name} (${pu.class_name} - Sec ${pu.section})`,
+            subtitle: `${pu.academy_name || 'School'} • ID: ${pu.student_id} • Updated Password: ${pu.updated_password}`,
+            timestamp: pu.updated_at,
+          })),
         };
       }
     },
@@ -2427,7 +2906,7 @@ export const api = {
           method: 'POST',
           headers: getHeaders(),
         });
-        return await handleResponse<{
+        const data = await handleResponse<{
           success: boolean;
           user_id: string;
           role: 'TEACHER' | 'STUDENT';
@@ -2439,6 +2918,8 @@ export const api = {
           must_change_password: boolean;
           message: string;
         }>(res);
+        OfflineStorageEngine.clearStudentUpdatedPasswordLocal(userId);
+        return data;
       } catch (err) {
         if (!shouldUseOfflineFallback(err)) throw err;
         return OfflineStorageEngine.resetStudentPassword(userId) as any;
@@ -2672,6 +3153,152 @@ export const api = {
         return OfflineStorageEngine.deleteGalleryPhoto(photoId);
       }
     },
+
+    // Super Admin Cross-School Academic Year Promotion & Archives
+    async getPromotionPreview(academyId: string) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${encodeURIComponent(academyId)}/promotion/preview`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<any>(res);
+        if (Array.isArray(data?.archives)) {
+          OfflineStorageEngine.syncArchivesFromServer(data.archives);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getPromotionPreview(academyId);
+      }
+    },
+
+    async executePromotion(
+      academyId: string,
+      payload: {
+        from_class: string;
+        to_class?: string;
+        closing_academic_year?: string;
+        next_academic_year?: string;
+        archive_and_reset_active?: boolean;
+        deactivate_graduated?: boolean;
+        decisions?: any[];
+      }
+    ) {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/schools/${encodeURIComponent(academyId)}/promotion/execute`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        const data = await handleResponse<any>(res);
+        if (data?.batch) {
+          OfflineStorageEngine.syncArchivesFromServer([data.batch]);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.executePromotion(payload, academyId);
+      }
+    },
+
+    async getPromotionArchives(academyId?: string) {
+      try {
+        const qs = academyId && academyId !== 'all' ? buildQueryString({ academy_id: academyId }) : '';
+        const res = await apiFetch(`${API_BASE}/super-admin/promotion/archives${qs}`, {
+          headers: getHeaders(),
+        });
+        const data = await handleResponse<{ archives: any[] }>(res);
+        if (Array.isArray(data?.archives)) {
+          OfflineStorageEngine.syncArchivesFromServer(data.archives);
+        }
+        return data;
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminArchives(academyId);
+      }
+    },
+
+    // Super Admin Security & Feedback Oversight
+    async getSecurityActivity(): Promise<{ user_summaries: any[]; history: LoginActivityEntry[] }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/security-activity`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminSecurityActivity();
+      }
+    },
+
+    async logoutAllUser(userId: string): Promise<{ success: boolean; user_id: string; session_version: number; message: string }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/users/${encodeURIComponent(userId)}/logout-all`, {
+          method: 'POST',
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.adminLogoutAllUser(userId);
+      }
+    },
+
+    async getFeedback(): Promise<{
+      feedback: UserFeedbackItem[];
+      counts: { total: number; open: number; reviewed: number; resolved: number };
+    }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/feedback`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminFeedback();
+      }
+    },
+
+    async updateFeedback(
+      id: string,
+      payload: { status?: 'open' | 'reviewed' | 'resolved'; admin_note?: string }
+    ): Promise<{ success: boolean; feedback: UserFeedbackItem }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/feedback/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(payload),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.updateAdminFeedback(id, payload);
+      }
+    },
+
+    async getPasswordUpdates(): Promise<{ updates: any[]; unread_count: number }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/password-updates`, {
+          headers: getHeaders(),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.getAdminPasswordUpdates();
+      }
+    },
+
+    async markPasswordUpdatesSeen(id?: string): Promise<{ success: boolean; unread_count: number }> {
+      try {
+        const res = await apiFetch(`${API_BASE}/super-admin/password-updates/mark-seen`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(id ? { id } : {}),
+        });
+        return await handleResponse<any>(res);
+      } catch (err) {
+        if (!shouldUseOfflineFallback(err)) throw err;
+        return OfflineStorageEngine.markAdminPasswordUpdatesSeen(id);
+      }
+    },
   },
 };
-

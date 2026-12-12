@@ -19,9 +19,13 @@ import {
   ShieldCheck,
   MessagesSquare,
   Camera,
+  Trophy,
+  Users,
+  Timer,
 } from 'lucide-react';
 import { NotesViewerModal } from '../Common/NotesViewerModal';
 import { isSuperAdminUser } from '../../utils/rbac';
+import { usePreferences } from '../../context/PreferencesContext';
 
 interface StudentDashboardProps {
   onNavigate: (view: string, detailId?: string) => void;
@@ -29,6 +33,7 @@ interface StudentDashboardProps {
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }) => {
   const { user, student } = useAuth();
+  const { t, language } = usePreferences();
   const isSuperAdmin = isSuperAdminUser(user, null, student);
   const [dashData, setDashData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -112,7 +117,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
               )}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Welcome back, {student?.name || 'Student'}!
+              {t('dash.welcomeBack')}, {student?.name || 'Student'}!
             </h1>
             <p className="text-emerald-100/90 text-xs sm:text-sm mt-1.5 leading-relaxed">
               {student?.academy_name ? `${student.academy_name} • ` : ''}
@@ -126,7 +131,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         <div className="hidden sm:flex absolute right-6 top-1/2 -translate-y-1/2 bg-white/15 backdrop-blur-xl border border-white/25 rounded-2xl p-4 items-center gap-4 shadow-lg">
           <div className="text-right">
             <span className="block text-2xl font-black text-emerald-300 tabular-nums">{attendancePercent}%</span>
-            <span className="text-[11px] text-emerald-100">Attendance Rate</span>
+            <span className="text-[11px] text-emerald-100">{t('dash.attendanceToday')}</span>
           </div>
           <div className="w-10 h-10 rounded-full bg-emerald-400/20 border border-emerald-300/60 flex items-center justify-center">
             <CalendarCheck className="w-5 h-5 text-emerald-200" />
@@ -172,8 +177,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
         </div>
       )}
 
-      {/* Compact Spaces Row: Own-Class Community & Photo Gallery */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      {/* Compact Spaces Row: Community, Gallery, Badges & Class Members */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => onNavigate('community')}
@@ -184,11 +189,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
               <MessagesSquare className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-slate-900">
-                {student?.class_name ? `${student.class_name} Community` : 'Class Community'}
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">
+                {student?.class_name ? `${student.class_name} · ${t('menu.community')}` : t('menu.community')}
               </h2>
               <p className="text-xs text-slate-600 truncate">
-                Peer notes, photos, PDFs &amp; discussions
+                {language === 'hi' ? 'क्लास नोट्स, फोटो और पीडीएफ' : 'Peer notes, photos & PDFs'}
               </p>
             </div>
           </div>
@@ -205,15 +210,85 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
               <Camera className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-slate-900">Class Photo Gallery</h2>
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">{t('menu.gallery')}</h2>
               <p className="text-xs text-slate-600 truncate">
-                {student?.class_name || 'Class'} &amp; school event albums
+                {student?.class_name || 'Class'} &amp; {language === 'hi' ? 'स्कूल एल्बम' : 'school albums'}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('leaderboard')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/12 text-amber-800 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">{t('menu.leaderboard')}</h2>
+              <p className="text-xs text-slate-600 truncate">
+                {language === 'hi' ? 'क्लास टॉपर और स्कूल बोर्ड' : 'Class toppers & school board'}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('classmates')}
+          className="glass-card glass-card-hover rounded-2xl p-4 flex items-center justify-between gap-3 text-left border border-white/55 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/12 text-indigo-800 flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">{t('menu.classmates')}</h2>
+              <p className="text-xs text-slate-600 truncate">
+                {language === 'hi'
+                  ? `आपकी ${student?.class_name || 'कक्षा'} के सभी सदस्य`
+                  : `All ${student?.class_name || 'class'} classmates`}
               </p>
             </div>
           </div>
           <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
         </button>
       </div>
+
+      {/* Personal Study Planner & Pomodoro Timer Quick Launch */}
+      <button
+        id="student-dashboard-study-planner-card"
+        type="button"
+        onClick={() => onNavigate('study-planner')}
+        className="w-full glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left border border-emerald-200/80 cursor-pointer"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+            <Timer className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-extrabold text-slate-900">
+              {language === 'hi'
+                ? 'पर्सनल स्टडी प्लानर और 25-मिनट फोकस टाइमर'
+                : 'Personal Study Planner & 25-Min Focus Timer'}
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {language === 'hi'
+                ? 'परीक्षा की तारीख के हिसाब से दैनिक चेकलिस्ट बनाएं और पोमोडोरो टाइमर के साथ रोज़ पढ़ाई की स्ट्रीक बढ़ाएं।'
+                : 'Track exam countdowns, auto-plan your daily checklist, and protect your study streak with Pomodoro blocks.'}
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 shrink-0">
+          <span>{t('dash.openPlanner')}</span>
+          <ArrowRight className="w-4 h-4" />
+        </span>
+      </button>
 
       {/* 4 Primary Quick Action / Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

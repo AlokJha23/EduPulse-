@@ -33,7 +33,21 @@ import {
   CommunityPost,
   CommunityReply,
   GalleryPhoto,
+  StudentBadgeAward,
+  BadgeCategory,
 } from '../../src/types';
+import {
+  archivePreviousHoldersIfNeeded,
+  BADGE_PRESETS,
+  buildStudentLeaderboardEntries,
+  isSameClassName,
+  rankClassEntries,
+  syncClassMilestoneBadges,
+} from '../../src/utils/gamificationEngine';
+import {
+  buildPromotionPreviewData,
+  executeAcademicPromotion,
+} from '../../src/utils/promotionEngine';
 import { sendAdminDataUpdate } from '../services/adminSyncService';
 
 export const teacherRouter = Router();
@@ -669,6 +683,8 @@ teacherRouter.post('/students/:id/reset-password', (req: AuthenticatedRequest, r
   user.password_hash = hashPassword(tempPassword);
   user.must_change_password = true;
   user.updated_at = new Date().toISOString();
+  student.student_updated_password = undefined;
+  student.password_updated_at = undefined;
   saveDB();
 
   res.json({
@@ -4021,6 +4037,391 @@ teacherRouter.delete('/gallery/:photoId', (req: AuthenticatedRequest, res: Respo
   saveDB();
   res.json({ success: true });
 });
+
+// 19. Student Streaks, Class-Wise Badges (Teacher Exclusive) & School Leaderboard
+function getAcademyLeaderboardScope(teacher: TeacherProfile) {
+  const db = getDB();
+  const ws = getTeacherWorkspace(teacher);
+  const academyTeachers = new Set<string>([ws.academyId]);
+  db.teachers
+    .filter((t) => (t.academy_id || t.id) === ws.academyId)
+    .forEach((t) => academyTeachers.add(t.id));
+
+  const students = db.students.filter(
+    (s) => s.is_active !== false && academyTeachers.has(s.teacher_id)
+  );
+  const studentIds = new Set(students.map((s) => s.id));
+  const attendance = db.attendance.filter((a) => studentIds.has(a.student_id));
+  const assignments = db.assignments.filter((a) => academyTeachers.has(a.teacher_id));
+  const submissions = db.assignment_submissions.filter((s) => studentIds.has(s.student_id));
+  const tests = db.tests.filter((t) => academyTeachers.has(t.teacher_id));
+  const testResults = db.test_results.filter((r) => studentIds.has(r.student_id));
+  const marks = db.marks.filter((m) => studentIds.has(m.student_id));
+  const badgeAwards = Array.isArray(db.badge_awards)
+    ? db.badge_awards.filter((b) => b.academy_id === ws.academyId)
+    : [];
+
+  const classSet = new Set<string>();
+  db.classes
+    .filter((c) => academyTeachers.has(c.teacher_id))
+    .forEach((c) => c.name && classSet.add(c.name));
+  students.forEach((s) => s.class_name && classSet.add(s.class_name));
+  badgeAwards.forEach((b) => b.class_name && classSet.add(b.class_name));
+
+  const classes = Array.from(classSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const schoolLeaderboard = buildStudentLeaderboardEntries({
+    academyId: ws.academyId,
+    students,
+    attendance,
+    assignments,
+    submissions,
+    tests,
+    testResults,
+    marks,
+    badgeAwards,
+  });
+
+  return { ws, classes, students, badgeAwards, schoolLeaderboard };
+}
+
+teacherRouter.get('/leaderboard', (req: AuthenticatedRequest, res: Response) => {
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+
+  const { ws, classes, badgeAwards, schoolLeaderboard } = getAcademyLeaderboardScope(teacher);
+  const requestedClass = cleanParam(req.query.class_name);
+  const selectedClass =
+    (requestedClass && classes.find((c) => isSameClassName(c, requestedClass))) ||
+    requestedClass ||
+    classes[0] ||
+    'Class 10';
+
+  const classLeaderboard = rankClassEntries(schoolLeaderboard, selectedClass);
+  const classBadgeHolders = badgeAwards
+    .filter((b) => b.is_current && isSameClassName(b.class_name, selectedClass))
+    .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+  const classBadgeHistory = badgeAwards
+    .filter((b) => !b.is_current && isSameClassName(b.class_name, selectedClass))
+    .sort(
+      (a, b) =>
+        new Date(b.replaced_at || b.awarded_at).getTime() -
+        new Date(a.replaced_at || a.awarded_at).getTime()
+    );
+
+  const schoolBadgeHolders = badgeAwards
+    .filter((b) => b.is_current)
+    .sort((a, b) => new Date(b.awarded_at).getTime() - new Date(a.awarded_at).getTime());
+
+  res.json({
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    can_manage_badges: true,
+    classes,
+    selected_class: selectedClass,
+    presets: BADGE_PRESETS,
+    class_leaderboard: classLeaderboard,
+    class_badge_holders: classBadgeHolders,
+    class_badge_history: classBadgeHistory,
+    school_leaderboard: schoolLeaderboard,
+    school_badge_holders: schoolBadgeHolders,
+  });
+});
+
+teacherRouter.post('/badges', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+
+  const { ws, students } = getAcademyLeaderboardScope(teacher);
+  const body = req.body || {};
+  const studentId = String(body.student_id || '').trim();
+  const badgeKey = (String(body.badge_key || 'custom').trim() as BadgeCategory) || 'custom';
+  const preset = BADGE_PRESETS.find((p) => p.key === badgeKey);
+  const badgeTitle = String(body.badge_title || preset?.title || 'Achievement Badge').trim();
+  const reason = String(body.reason || preset?.defaultReason || '').trim();
+
+  if (!studentId || !badgeTitle || !reason) {
+    res.status(400).json({ error: 'Student, badge title, and reason are required.' });
+    return;
+  }
+
+  const targetStudent = students.find((s) => s.id === studentId || s.student_id === studentId);
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Student not found in your school.' });
+    return;
+  }
+
+  const targetClass = String(body.class_name || targetStudent.class_name || 'Class 10').trim();
+  if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+
+  const nowIso = new Date().toISOString();
+  const shouldReplace = Boolean(body.replace_previous) || badgeKey === 'class_topper';
+
+  if (shouldReplace) {
+    archivePreviousHoldersIfNeeded(db.badge_awards, {
+      academyId: ws.academyId,
+      className: targetClass,
+      badgeKey,
+      badgeTitle,
+      newStudentId: targetStudent.id,
+      newStudentName: targetStudent.name,
+      singletonOnly: true,
+      nowIso,
+    });
+  }
+
+  const newAward: StudentBadgeAward = {
+    id: `bdg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    academy_id: ws.academyId,
+    class_name: targetStudent.class_name || targetClass,
+    batch_name: targetStudent.batch_name || targetStudent.batch,
+    badge_key: badgeKey,
+    badge_title: badgeTitle,
+    badge_icon: preset?.icon || 'star',
+    student_id: targetStudent.id,
+    student_code: targetStudent.student_id,
+    student_name: targetStudent.name,
+    student_photo: targetStudent.profile_photo || '',
+    reason,
+    metric_value: typeof body.metric_value === 'string' ? body.metric_value.trim() : undefined,
+    is_current: true,
+    is_auto: false,
+    awarded_by_id: teacher.id,
+    awarded_by_name: teacher.name || 'Faculty',
+    awarded_at: nowIso,
+  };
+
+  db.badge_awards.unshift(newAward);
+  saveDB();
+  res.status(201).json(newAward);
+});
+
+teacherRouter.post('/badges/sync-class', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+
+  const { ws, classes, schoolLeaderboard } = getAcademyLeaderboardScope(teacher);
+  const requestedClass = cleanParam(req.body?.class_name) || classes[0];
+  if (!requestedClass) {
+    res.status(400).json({ error: 'Please select a class to evaluate milestones.' });
+    return;
+  }
+
+  if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+  const classEntries = rankClassEntries(schoolLeaderboard, requestedClass);
+  const result = syncClassMilestoneBadges({
+    allAwards: db.badge_awards,
+    academyId: ws.academyId,
+    className: requestedClass,
+    classEntries,
+    teacherId: teacher.id,
+    teacherName: teacher.name || 'Faculty',
+  });
+
+  saveDB();
+  res.json({
+    success: true,
+    class_name: requestedClass,
+    newly_awarded_count: result.awardedCount,
+    newly_awarded: result.updatedAwards,
+  });
+});
+
+teacherRouter.delete('/badges/:badgeId', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const idx = (db.badge_awards || []).findIndex(
+    (b) => b.id === req.params.badgeId && b.academy_id === ws.academyId
+  );
+  if (idx < 0) {
+    res.status(404).json({ error: 'Badge record not found.' });
+    return;
+  }
+
+  const target = db.badge_awards[idx];
+  const hardDelete = req.query.hard === 'true' || !target.is_current;
+  if (hardDelete) {
+    db.badge_awards.splice(idx, 1);
+  } else {
+    target.is_current = false;
+    target.replaced_at = new Date().toISOString();
+    target.replaced_by_student_name = `Retired by ${teacher.name || 'Teacher'}`;
+  }
+  saveDB();
+  res.json({ success: true, archived: !hardDelete });
+});
+
+// ==========================================
+// 20. Academic Year Promotion & Archive Engine
+// ==========================================
+teacherRouter.get('/promotion/preview', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+
+  const ws = getTeacherWorkspace(teacher);
+  const schoolTeachers = new Set<string>([ws.academyId, teacher.id]);
+  db.teachers.forEach((t) => {
+    if ((t.academy_id || t.id) === ws.academyId) schoolTeachers.add(t.id);
+  });
+
+  const schoolStudents = db.students.filter((s) => schoolTeachers.has(s.teacher_id));
+  const studentIds = new Set(schoolStudents.map((s) => s.id));
+  const schoolClasses = db.classes.filter((c) => schoolTeachers.has(c.teacher_id));
+  const schoolMarks = db.marks.filter((m) => studentIds.has(m.student_id));
+  const schoolAttendance = db.attendance.filter((a) => studentIds.has(a.student_id));
+  const schoolTestResults = db.test_results.filter((r) => studentIds.has(r.student_id));
+  const schoolArchives = (db.academic_archives || []).filter(
+    (arc) => arc.academy_id === ws.academyId
+  );
+
+  const preview = buildPromotionPreviewData({
+    students: schoolStudents,
+    classes: schoolClasses,
+    marks: schoolMarks,
+    attendance: schoolAttendance,
+    testResults: schoolTestResults,
+    archives: schoolArchives,
+  });
+
+  const isHeadOrAdmin = Boolean(
+    teacher.is_owner ||
+      teacher.id === ws.academyId ||
+      teacher.role_in_academy === 'HEAD_TEACHER' ||
+      isSuperAdminEmail(teacher.email)
+  );
+
+  res.json({
+    academy_id: ws.academyId,
+    academy_name: ws.academyName,
+    can_promote: isHeadOrAdmin,
+    ...preview,
+  });
+});
+
+teacherRouter.post('/promotion/execute', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+
+  const ws = getTeacherWorkspace(teacher);
+  const isHeadOrAdmin = Boolean(
+    teacher.is_owner ||
+      teacher.id === ws.academyId ||
+      teacher.role_in_academy === 'HEAD_TEACHER' ||
+      isSuperAdminEmail(teacher.email)
+  );
+  if (!isHeadOrAdmin) {
+    res.status(403).json({
+      error: 'Only the Head Teacher or Academy Admin can run Academic Year Promotion.',
+    });
+    return;
+  }
+
+  const body = req.body || {};
+  const fromClass = typeof body.from_class === 'string' ? body.from_class.trim() : '';
+  const toClass = typeof body.to_class === 'string' ? body.to_class.trim() : '';
+  const closingAcademicYear =
+    typeof body.closing_academic_year === 'string' && body.closing_academic_year.trim()
+      ? body.closing_academic_year.trim()
+      : '2025-2026';
+  const nextAcademicYear =
+    typeof body.next_academic_year === 'string' && body.next_academic_year.trim()
+      ? body.next_academic_year.trim()
+      : '2026-2027';
+
+  if (!fromClass) {
+    res.status(400).json({ error: 'Please choose a class (or All Eligible Classes) to promote.' });
+    return;
+  }
+
+  const schoolTeachers = new Set<string>([ws.academyId, teacher.id]);
+  db.teachers.forEach((t) => {
+    if ((t.academy_id || t.id) === ws.academyId) schoolTeachers.add(t.id);
+  });
+
+  if (!Array.isArray(db.academic_archives)) db.academic_archives = [];
+  if (!Array.isArray(db.badge_awards)) db.badge_awards = [];
+
+  try {
+    const result = executeAcademicPromotion({
+      academyId: ws.academyId,
+      academyName: ws.academyName,
+      promotedById: teacher.id,
+      promotedByName: teacher.name || 'Head Teacher',
+      fromClass,
+      toClass: toClass || undefined,
+      closingAcademicYear,
+      nextAcademicYear,
+      archiveAndResetActive: body.archive_and_reset_active !== false,
+      deactivateGraduated: body.deactivate_graduated !== false,
+      decisions: Array.isArray(body.decisions) ? body.decisions : undefined,
+      students: db.students,
+      classes: db.classes,
+      marks: db.marks,
+      attendance: db.attendance,
+      testResults: db.test_results,
+      badgeAwards: db.badge_awards,
+      teacherIds: schoolTeachers,
+      defaultTeacherId: teacher.id,
+    });
+
+    db.marks = result.remainingMarks;
+    db.attendance = result.remainingAttendance;
+    db.test_results = result.remainingTestResults;
+    db.academic_archives.unshift(result.batch);
+
+    const nowIso = new Date().toISOString();
+    for (const item of result.promotedStudentUserIds) {
+      db.notifications.unshift({
+        id: `notif-promo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: item.user_id,
+        title:
+          item.decision === 'promote'
+            ? `Promoted to ${item.new_class} (${nextAcademicYear})`
+            : item.decision === 'graduate'
+            ? `Graduated (${closingAcademicYear} Records Archived)`
+            : `Academic Year Closed (${closingAcademicYear})`,
+        message: `Your ${closingAcademicYear} marks and attendance are safely stored in your Archive Records.`,
+        type: 'announcement',
+        reference_id: result.batch.id,
+        is_read: false,
+        created_at: nowIso,
+      });
+    }
+
+    saveDB();
+    res.status(201).json({
+      success: true,
+      batch: result.batch,
+      message: `Promoted ${result.batch.promoted_count} student(s)${
+        result.batch.graduated_count > 0 ? `, graduated ${result.batch.graduated_count}` : ''
+      }${result.batch.retained_count > 0 ? `, retained ${result.batch.retained_count}` : ''}. Previous marks & attendance safely archived.`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Unable to execute promotion batch.' });
+  }
+});
+
+teacherRouter.get('/promotion/archives', (req: AuthenticatedRequest, res: Response) => {
+  const db = getDB();
+  const teacher = getTeacherProfile(req, res);
+  if (!teacher) return;
+  const ws = getTeacherWorkspace(teacher);
+
+  const archives = (db.academic_archives || [])
+    .filter((a) => a.academy_id === ws.academyId)
+    .sort((a, b) => new Date(b.promoted_at).getTime() - new Date(a.promoted_at).getTime());
+
+  res.json({ archives });
+});
+
+
 
 
 
